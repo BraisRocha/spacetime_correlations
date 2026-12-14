@@ -24,7 +24,7 @@ import math
 
 import numpy as np
 
-TWO_PI = 2.0 * np.pi
+TWO_PI = 2.0 * np.pi   # rad: one sidereal day in hour angle
 
 
 def geometric_coefficients(lat_rad: float, dec_rad: float) -> tuple[float, float]:
@@ -39,8 +39,9 @@ def cut_hour_angle(A: float, B: float, c: float) -> float:
     """
     Hour angle ``h*`` at which the source crosses the zenith cut.
 
-    The source is inside the cone for ``|h| < h*``, so ``h*`` spans the
-    three visibility regimes continuously::
+    The source is inside the cone for ``|h| < h*``, with ``h`` taken
+    modulo 2 pi in ``(-pi, pi]``, so ``h*`` spans the three visibility
+    regimes continuously::
 
         h* = 0                      never enters the cone  (A + B <= c)
         h* = pi                     never leaves it        (A - B >= c)

@@ -239,8 +239,8 @@ def main(seed: int) -> None:
     n_sample_bkg = np.array(n_sample_bkg)
     n_sample_flare = np.array(n_sample_flare)
 
-    pvalues_bkg = stc.lambda_marginal_sf(lambda_bkg, expected_n)
-    pvalues_flare = stc.lambda_marginal_sf(lambda_flare, expected_n)
+    pvalues_bkg = stc.lambda_sf(lambda_bkg, n_sample_bkg)
+    pvalues_flare = stc.lambda_sf(lambda_flare, n_sample_flare)
 
     # ------------------------------------------------------------------
     # Save outputs and metadata

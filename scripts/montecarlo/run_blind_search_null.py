@@ -8,17 +8,15 @@ only) case. The pipeline is:
 
     1. Generate one full-sky sample of ``n_total`` events distributed as the
        observatory's exposure (``EventSample.full_sky``).
-    2. Build the grid: every HEALPix pixel at resolution ``nside`` whose
-       centre lies inside the field of view.
-    3. Assign every event to its pixel with a single ``ang2pix`` call
-       (``HealpixGrid.pixel_of``).
+    2. Build the grid: every HEALPix pixel at resolution ``nside``.
+    3. Assign every event to its pixel at once (``HealpixGrid.pixel_of``).
     4. For every pixel, select its events with that assignment, attach
        directional exposure and compute the Lambda statistic and a Poisson
        counting statistic with their p-values. The expected count of each
        pixel is weighted by the exposure at its centre.
 
-Pixels that straddle the FoV edge (centre inside, part of the pixel outside)
-are skipped. A pixel with fewer than 2 events cannot be analysed with Lambda
+Pixels not lying entirely inside the FoV are skipped. A pixel with fewer
+than 2 events cannot be analysed with Lambda
 and is dropped. Both are recorded as NaN, and the number of pixels actually
 tested is saved in the metadata.
 
@@ -30,7 +28,6 @@ import time
 from pathlib import Path
 
 import astropy.units as u
-import healpy as hp
 import numpy as np
 
 from astropy.time import Time
@@ -124,20 +121,15 @@ def main(seed: int) -> None:
     grid = stc.HealpixGrid(exposure_model, nside=nside)
     n_windows = len(grid)
     logger.info(
-        "Built HEALPix grid: nside=%d, %d pixels with centre inside the FoV "
-        "(%.3f deg^2 each).",
+        "Built HEALPix grid: nside=%d, %d pixels (%.3f deg^2 each).",
         nside, n_windows, grid.solid_angle * np.degrees(1.0) ** 2,
     )
 
-    # Pixels lying entirely inside the FoV. The FoV is a declination band and
-    # a pixel's extreme declinations sit at its corners, so a pixel is inside
-    # when all four corners have exposure. The others straddle the FoV edge
-    # and are skipped in the scan.
-    corners = hp.boundaries(nside, grid.pixels, step=1)   # (W, 3, 4) unit vectors
-    corners_dec = np.degrees(np.arcsin(corners[:, 2, :]))
-    inside_fov = np.all(exposure_model.spatial_exposure(corners_dec) > 0.0, axis=1)
+    # Pixels lying entirely inside the FoV. The others are skipped in the
+    # scan.
+    inside_fov = np.isin(grid.pixels, grid.restrict_to_fov().pixels)
     n_edge = int(np.count_nonzero(~inside_fov))
-    logger.info("%d pixels straddle the FoV edge and are skipped.", n_edge)
+    logger.info("%d pixels are not entirely inside the FoV and are skipped.", n_edge)
 
     # Expected background count per pixel, weighted by the exposure at its
     # centre.
@@ -181,10 +173,10 @@ def main(seed: int) -> None:
 
             lambda_array[i] = stc.lambda_estimator(sample=subsample)
 
-            pvalues_lambda[i] = stc.lambda_marginal_sf(
-                lambda_array[i], grid_expected_n[i]
+            pvalues_lambda[i] = stc.lambda_sf(
+                lambda_array[i], n_sample_array[i]
             )
-            pvalues_poisson[i] = stc.poisson_mid_p_value(
+            pvalues_poisson[i] = stc.poisson_mid_pvalue(
                 n_sample_array[i], grid_expected_n[i]
             )
 
@@ -203,7 +195,7 @@ def main(seed: int) -> None:
 
     n_tested = n_windows - n_edge - n_dropped - n_failed
     logger.info(
-        "Scan finished: %d pixels | %d tested | %d on the FoV edge | "
+        "Scan finished: %d pixels | %d tested | %d not inside the FoV | "
         "%d dropped (n < 2) | %d failed.",
         n_windows, n_tested, n_edge, n_dropped, n_failed,
     )
@@ -214,12 +206,12 @@ def main(seed: int) -> None:
     np.savez_compressed(
         outdir / "results.npz",
         pixels=grid.pixels,               # (W,)   HEALPix RING index of each pixel
-        centres=grid.centres,             # (W, 2) pixel centres [RA, Dec] (deg)
-        inside_fov=inside_fov,            # (W,)   False for pixels on the FoV edge (skipped)
+        centres=grid.centres,             # (W, 2) pixel centres [RA, Dec] (deg, ICRS)
+        inside_fov=inside_fov,            # (W,)   False for pixels not entirely inside the FoV (skipped)
         expected_n=grid_expected_n,       # (W,)   exposure-weighted background count
         lambda_array=lambda_array,        # (W,)   Lambda statistic per pixel
         n_sample_array=n_sample_array,    # (W,)   event count per pixel
-        pvalues_lambda=pvalues_lambda,    # (W,)   marginal Lambda p-value
+        pvalues_lambda=pvalues_lambda,    # (W,)   Lambda p-value given n, Gamma(n - 1, 1)
         pvalues_poisson=pvalues_poisson,  # (W,)   Poisson counting mid-p value
     )
 

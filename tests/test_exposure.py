@@ -33,6 +33,13 @@ def test_construction_default_theta_max(observatory, t0, tf, rng):
     assert model.theta_max_deg == pytest.approx(60.0)
 
 
+def test_constant_area_accepts_mixed_time_scales(observatory, rng):
+    """t0 in TT and tf in TCB: the constant area is one step over the run."""
+    t0, tf = Time("2004-01-01", scale="tt"), Time("2024-01-01", scale="tcb")
+    model = ExposureModel(observatory=observatory, t0=t0, tf=tf, rng=rng)
+    np.testing.assert_array_equal(model._area_edges_sec, [0.0, model._t_obs_sec])
+
+
 def test_invalid_observatory_raises(t0, tf, rng):
     with pytest.raises(TypeError):
         ExposureModel(observatory="not-an-observatory", t0=t0, tf=tf, rng=rng)
@@ -175,27 +182,36 @@ def test_detect_times_with_return_mask(exposure_model, t0, tf):
 def test_spatial_exposure_matches_max_norm_cumul_exposure(exposure_model, dec):
     """Same quantity, computed per direction through the time integral.
     They differ only by the leftover partial sidereal day."""
-    assert float(exposure_model.spatial_exposure(dec)) == pytest.approx(
+    assert float(exposure_model.spatial_exposure(180.0, dec)) == pytest.approx(
         exposure_model.max_norm_cumul_exposure(np.array([180.0, dec])),
         rel=1e-3,
     )
 
 
 def test_spatial_exposure_sky_integral(exposure_model):
-    """∫_sky spatial_exposure dOmega = pi sin²(theta_max)."""
+    """∫_sky spatial_exposure dOmega = pi sin²(theta_max), integrated over
+    the declination of the epoch frame (a rotation preserves dOmega)."""
     dec = np.linspace(-90.0, 90.0, 200_001)
-    integrand = exposure_model.spatial_exposure(dec) * np.cos(np.deg2rad(dec))
+    integrand = exposure_model._spatial_exposure_epoch(dec) * np.cos(np.deg2rad(dec))
     integral = 2.0 * np.pi * np.trapezoid(integrand, np.deg2rad(dec))
     assert integral == pytest.approx(np.pi * np.sin(np.deg2rad(60.0)) ** 2, rel=1e-6)
 
 
 def test_spatial_exposure_zero_outside_fov(exposure_model):
-    assert float(exposure_model.spatial_exposure(40.0)) == 0.0
+    assert float(exposure_model.spatial_exposure(180.0, 40.0)) == 0.0
+
+
+def test_in_fov_matches_positive_spatial_exposure(exposure_model):
+    dec = np.linspace(-90.0, 90.0, 3601)
+    in_fov = exposure_model._in_fov_epoch(dec)
+    assert np.array_equal(in_fov, exposure_model._spatial_exposure_epoch(dec) > 0.0)
+    # Auger with theta_max = 60: the FoV ends at dec = -35.15 + 60 = 24.85.
+    assert in_fov[dec < 24.8].all() and not in_fov[dec > 24.9].any()
 
 
 def test_spatial_exposure_invalid_dec_raises(exposure_model):
     with pytest.raises(ValueError):
-        exposure_model.spatial_exposure(91.0)
+        exposure_model.spatial_exposure(0.0, 91.0)
 
 
 def test_detect_directions_rejects_all_outside_fov(exposure_model):
@@ -212,6 +228,79 @@ def test_detect_directions_keeps_all_at_maximum(exposure_model):
     dec = np.full(1000, -90.0)
     ra_acc, _ = exposure_model.detect_directions(ra, dec)
     assert ra_acc.size == 1000
+
+
+# -------------------------------------------------------------------------
+# Epoch frame
+# -------------------------------------------------------------------------
+
+
+def test_epoch_year_is_the_midpoint_for_a_constant_area(exposure_model, t0, tf):
+    assert exposure_model.epoch_year == round(0.5 * (t0.jyear + tf.jyear), 1)
+
+
+def test_epoch_year_is_weighted_by_the_active_area(observatory, rng):
+    """Area A over 2004-2014 and 3A over 2014-2024: the A-weighted mean
+    time is (2009 + 3 * 2019) / 4 = 2016.5 (the midpoint would be 2014.0)."""
+    t0, tf = Time("2004-01-01"), Time("2024-01-01")
+    half = 0.5 * (tf - t0).to_value("sec")
+    starts = t0 + TimeDelta([0.0, half, 2.0 * half], format="sec")
+    a = observatory.area / 3.0
+    area = (starts, np.array([a, 3.0 * a, 3.0 * a]))
+    model = ExposureModel(_with_area(observatory, area), t0, tf, rng)
+    assert model.epoch_year == pytest.approx(2016.5)
+
+
+def test_public_methods_rotate_once_to_the_epoch_frame(observatory, t0, tf):
+    """With an exaggerated rotation (epoch 2100, about 1 deg), every public
+    method at an ICRS direction equals, at the rotated direction, a model
+    whose rotation is the identity. A missing or doubled rotation fails."""
+    from spacetimecorr import SkyWindow
+    from spacetimecorr._frames import precession_matrix, rotate
+
+    model = ExposureModel(observatory, t0, tf, np.random.default_rng(0))
+    ref = ExposureModel(observatory, t0, tf, np.random.default_rng(0))
+    model._to_epoch = precession_matrix(2100.0)
+    ref._to_epoch = np.eye(3)
+
+    def in_epoch(c):
+        return np.array([float(x) for x in rotate(*c, model._to_epoch)])
+
+    centre = np.array([40.0, 20.0])
+    rotated = in_epoch(centre)
+    times = t0 + TimeDelta(np.linspace(0.0, (tf - t0).to_value("sec"), 200), format="sec")
+
+    pairs = [
+        (model.max_norm_cumul_exposure(centre), ref.max_norm_cumul_exposure(rotated)),
+        (model.norm_cumul_exposure(times, centre), ref.norm_cumul_exposure(times, rotated)),
+        (model.detection_probability(times, centre), ref.detection_probability(times, rotated)),
+        (model.cumul_exposure(times, SkyWindow(centre, 1.0)),
+         ref.cumul_exposure(times, SkyWindow(rotated, 1.0))),
+        (model.relative_window_exposure(SkyWindow(centre, 1.0)),
+         ref.relative_window_exposure(SkyWindow(rotated, 1.0))),
+        (model.spatial_exposure(*centre), ref.spatial_exposure(*rotated)),
+    ]
+    for got, expected in pairs:
+        assert np.asarray(got) == pytest.approx(np.asarray(expected), rel=1e-9, abs=1e-15)
+    # The comparisons are not trivial: the direction is seen at some times,
+    # and the unrotated direction gives another value.
+    assert np.any(model.detection_probability(times, centre) > 0.0)
+    assert model.max_norm_cumul_exposure(centre) != pytest.approx(
+        ref.max_norm_cumul_exposure(centre), rel=1e-3
+    )
+
+    # Near the FoV edge (dec 24.85 in the epoch frame) the rotation decides.
+    edge = np.array([0.0, 24.6])
+    assert model.in_fov(*edge) == ref.in_fov(*in_epoch(edge))
+    assert model.in_fov(*edge) != ref.in_fov(*edge)
+
+    ra = np.linspace(0.0, 359.0, 360)
+    dec = np.full(360, 20.0)
+    ra_e, dec_e = rotate(ra, dec, model._to_epoch)
+    kept = model.detect_directions(ra, dec)
+    kept_ref = ref.detect_directions(ra_e, dec_e)
+    assert kept[0].size == kept_ref[0].size
+    assert np.all(np.isin(kept[0], ra))  # the ICRS inputs, unrotated
 
 
 # -------------------------------------------------------------------------
@@ -399,3 +488,11 @@ def test_active_area_ending_before_tf_raises(observatory, t0, tf, rng):
     starts = t0 + TimeDelta([0.0, 60.0], format="sec")
     with pytest.raises(ValueError):
         ExposureModel(_with_area(observatory, (starts, np.array([1.0, 1.0]))), t0, tf, rng)
+
+
+def test_active_area_zero_over_the_whole_run_raises(observatory, t0, tf, rng):
+    """A is positive in the data, but only after tf: no exposure in the run."""
+    t_obs = (tf - t0).to_value("sec")
+    starts = t0 + TimeDelta([0.0, t_obs, t_obs + 60.0], format="sec")
+    with pytest.raises(ValueError, match="zero over the whole"):
+        ExposureModel(_with_area(observatory, (starts, np.array([0.0, 5.0, 5.0]))), t0, tf, rng)

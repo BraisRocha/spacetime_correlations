@@ -3,8 +3,9 @@ Monte Carlo distribution of Lambda under isotropy, per ring of HEALPix
 pixels.
 
 The windows are the HEALPix pixels (RING ordering, ``NSIDE``) lying
-entirely inside the field of view (:func:`fov_pixels`). A band is the
-pixels of one ring, numbered as in healpy from 1 at the north pole.
+entirely inside the field of view
+(``stc.HealpixGrid(exposure_model, NSIDE).restrict_to_fov()``). A band is
+the pixels of one ring, numbered as in healpy from 1 at the north pole.
 
 The skies are drawn by ``isotropic_scrambling.isotropic_sky``: the whole sky
 as a Poisson process of ``lam = N - 1`` events per unit of whole-sky
@@ -12,7 +13,7 @@ cumulative exposure, ``N`` the events of the sample, with the zenith angles
 of the sample. Sky ``k`` comes from the generator of
 ``SeedSequence(seed, spawn_key=(k,))``, and every sky is drawn once, in one
 job. In every (sky, pixel) with at least 2 events, the suppressed Lambda
-(``stc.lambda_estimator_suppressed_cdf``) is computed with the expected
+(``stc.lambda_estimator_bounded``) is computed with the expected
 count of that sky, ``mu = N_sky E(pixel) / E_sky``, and the rate
 ``mu / eps(tf)`` of the pixel.
 
@@ -43,7 +44,6 @@ from datetime import datetime
 from pathlib import Path
 
 import astropy.units as u
-import healpy as hp
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
@@ -71,7 +71,7 @@ if RC_FILE.exists():
 # Analysis parameters
 # ----------------------------------------------------------------------
 NSIDE = 32                     # HEALPix resolution of the pixels
-WINDOW_RADIUS_DEG = 1.05       # radius of the caps of fov_rings (band_sliding_window.py)
+WINDOW_RADIUS_DEG = 1.05       # radius of the caps of band_sliding_window.py
 N_BINS = 60                    # histogram bins over the range of Lambda of a band
 
 # Pierre Auger Observatory
@@ -102,37 +102,6 @@ def load_sample_and_model(dataset: str):
     return times, ra, dec, observatory, exposure_model
 
 
-def fov_rings() -> dict[int, np.ndarray]:
-    """Pixels of every ring whose caps lie entirely inside the FoV, by ring
-    number (1 at the north pole). As in ``run_blind_search_mock.py``, a cap
-    is inside when ``|dec - latitude| + radius < theta_max``. Used by
-    ``band_sliding_window.py``; the pipeline uses :func:`fov_pixels`.
-    """
-    _, dec_centres = hp.pix2ang(NSIDE, np.arange(hp.nside2npix(NSIDE)), lonlat=True)
-    dec_rings = np.unique(dec_centres)[::-1]      # north to south, as the ring numbers
-    inside_fov = np.abs(dec_rings - LATITUDE_PA) + WINDOW_RADIUS_DEG < THETA_MAX_DEG
-    return {
-        i + 1: np.flatnonzero(dec_centres == d)
-        for i, d in enumerate(dec_rings) if inside_fov[i]
-    }
-
-
-def fov_pixels() -> tuple[np.ndarray, np.ndarray]:
-    """RING indices of the pixels lying entirely inside the field of view,
-    with all four corners at ``|dec - latitude| < theta_max``, and the ring
-    of each, numbered from 1 at the north pole as in healpy."""
-    ipix = np.arange(hp.nside2npix(NSIDE))
-    _, dec_centres = hp.pix2ang(NSIDE, ipix, lonlat=True)
-    corners = hp.boundaries(NSIDE, ipix, step=1)           # (pixel, xyz, corner)
-    dec_corners = np.degrees(np.arcsin(corners[:, 2, :]))
-    inside = np.all(np.abs(dec_corners - LATITUDE_PA) < THETA_MAX_DEG, axis=1)
-
-    # The centres of a ring share their declination; counted from the north.
-    dec_rings = np.unique(dec_centres)
-    rings = dec_rings.size - np.searchsorted(dec_rings, dec_centres)
-    return ipix[inside], rings[inside]
-
-
 # ----------------------------------------------------------------------
 # plan
 # ----------------------------------------------------------------------
@@ -156,16 +125,17 @@ def plan(dataset: str, n_skies: int, skies_per_job: int, seed: int, output: Path
 def prepare(dataset: str, scratch_dir: Path) -> None:
     """Save to ``scratch_dir/prepare.npz`` what every job shares: the zenith
     angle of every event of ``dataset``, the whole-sky rate ``lam`` of the
-    skies, and the pixels of :func:`fov_pixels` with their rings.
+    skies, and the pixels inside the field of view with their rings.
 
     The run starts and ends with an event, so its ``N`` events span ``N - 1``
     gaps, and ``lam = N - 1`` events per unit of the whole-sky cumulative
     exposure (``isotropic_scrambling.isotropic_sky``).
     """
-    times, ra, dec, observatory, _ = load_sample_and_model(dataset)
+    times, ra, dec, observatory, exposure_model = load_sample_and_model(dataset)
     theta = zenith_angles(times, ra, dec, observatory.location)
     lam = times.size - 1.0
-    pixels, rings = fov_pixels()
+    grid = stc.HealpixGrid(exposure_model, NSIDE).restrict_to_fov()
+    pixels, rings = grid.pixels, grid.rings
     np.savez(scratch_dir / "prepare.npz", theta=theta, lam=lam, pixels=pixels, rings=rings)
     print(
         f"Saved {scratch_dir / 'prepare.npz'}: {theta.size} events, "
@@ -184,20 +154,19 @@ def job_file(scratch_dir: Path, k_start: int) -> Path:
 
 
 def skies(dataset: str, k_start: int, k_stop: int, seed: int, scratch_dir: Path) -> None:
-    """Lambda in every pixel of :func:`fov_pixels` in the skies
-    ``k_start ... k_stop - 1``, saved to :func:`job_file`."""
+    """Lambda in every pixel inside the field of view (those of
+    :func:`prepare`) in the skies ``k_start ... k_stop - 1``, saved to
+    :func:`job_file`."""
     _, _, _, observatory, exposure_model = load_sample_and_model(dataset)
     t0 = exposure_model.t0
     with np.load(scratch_dir / "prepare.npz") as f:
         theta, lam, pixels, rings = f["theta"], float(f["lam"]), f["pixels"], f["rings"]
     edges, cumul = exposure_time_table(exposure_model)
 
-    windows = [stc.HealpixWindow(nside=NSIDE, ipix=int(p)) for p in pixels]
+    # Column j of the arrays below is pixel grid[j].
+    grid = stc.HealpixGrid(exposure_model, NSIDE, pixels)
+    windows = list(grid)
     n_pixels = pixels.size
-    # Column of every pixel of the sphere in the arrays below, -1 for the
-    # pixels not in the field of view.
-    column = np.full(hp.nside2npix(NSIDE), -1)
-    column[pixels] = np.arange(n_pixels)
 
     # --------------------------------------------------------------
     # The events of every sky in the pixels: arrival time, column, sky
@@ -216,7 +185,7 @@ def skies(dataset: str, k_start: int, k_stop: int, seed: int, scratch_dir: Path)
             lam, theta, edges, cumul, t0, observatory.location, sky_rng,
         )
         n_total[s] = sky_seconds.size
-        sky_col = column[hp.ang2pix(NSIDE, sky_ra, sky_dec, lonlat=True)]
+        sky_col = grid.index_of(sky_ra, sky_dec)     # -1 outside the field of view
         kept = sky_col >= 0
         seconds.append(sky_seconds[kept])
         col.append(sky_col[kept])
@@ -257,7 +226,7 @@ def skies(dataset: str, k_start: int, k_stop: int, seed: int, scratch_dir: Path)
         for s in np.flatnonzero(n_sample[:, j] >= 2):
             mu = n_total[s] * mu_per_event[j]
             try:
-                lambdas[s, j] = stc.lambda_estimator_suppressed_cdf(
+                lambdas[s, j] = stc.lambda_estimator_bounded(
                     eps[sky_edges[s]:sky_edges[s + 1]], mu / eps_max[j], mu,
                 )
             except ValueError:
@@ -270,11 +239,14 @@ def skies(dataset: str, k_start: int, k_stop: int, seed: int, scratch_dir: Path)
         n_total=n_total,                    # (S,)    events of every sky
         pixels=pixels,                      # (P,)    HEALPix RING index of every column
         rings=rings,                        # (P,)    ring of every pixel
+        centres=grid.centres,               # (P, 2)  pixel centres [RA, Dec] (deg, ICRS)
         mu_per_event=mu_per_event,          # (P,)    E(pixel) / E_sky: mu = n_total * mu_per_event
         eps_max=eps_max,                    # (P,)    eps(tf)
         n_sample=n_sample,                  # (S, P)  events per (sky, pixel)
         lambdas=lambdas,                    # (S, P)  suppressed Lambda; NaN with n < 2 or failed
         n_failed=n_failed,
+        epoch_year=exposure_model.epoch_year,  #      epoch of the frame of the pixels (yr)
+        nside=NSIDE,
     )
     print(
         f"Skies {k_start}-{k_stop - 1}: {n_pixels} pixels, "
@@ -340,8 +312,9 @@ def merge(scratch_dir: Path, output_dir: Path, keep_scratch: bool) -> int:
     # skies.
     # --------------------------------------------------------------
     with np.load(present[0][2]) as f:
-        pixels, rings = f["pixels"], f["rings"]
+        pixels, rings, centres = f["pixels"], f["rings"], f["centres"]
         mu_per_event, eps_max = f["mu_per_event"], f["eps_max"]
+        epoch_year, nside = float(f["epoch_year"]), int(f["nside"])
     n_rows = sum(k_stop - k_start for k_start, k_stop, _ in present)
     skies = np.empty(n_rows, dtype=int)
     n_total = np.empty(n_rows, dtype=int)
@@ -351,6 +324,11 @@ def merge(scratch_dir: Path, output_dir: Path, keep_scratch: bool) -> int:
     for k_start, k_stop, path in tqdm(present, desc="Jobs", disable=None):
         rows = slice(row, row + k_stop - k_start)
         with np.load(path) as f:
+            if float(f["epoch_year"]) != epoch_year:
+                raise ValueError(
+                    f"{path.name} has its pixels at epoch {float(f['epoch_year'])}, "
+                    f"the first job at {epoch_year}: the scratch folder mixes runs."
+                )
             skies[rows], n_total[rows] = f["skies"], f["n_total"]
             n_sample[rows], lambdas[rows] = f["n_sample"], f["lambdas"]
         row += k_stop - k_start
@@ -361,10 +339,13 @@ def merge(scratch_dir: Path, output_dir: Path, keep_scratch: bool) -> int:
         n_total=n_total,            # (S,)    events of every sky
         pixels=pixels,              # (P,)    HEALPix RING index of every column
         rings=rings,                # (P,)    ring of every pixel
+        centres=centres,            # (P, 2)  pixel centres [RA, Dec] (deg, ICRS)
         mu_per_event=mu_per_event,  # (P,)    mu = n_total * mu_per_event
         eps_max=eps_max,            # (P,)    eps(tf)
         n_sample=n_sample,          # (S, P)  events per (sky, pixel)
         lambdas=lambdas,            # (S, P)  suppressed Lambda; NaN with n < 2 or failed
+        epoch_year=epoch_year,      #         epoch of the frame of the pixels (yr)
+        nside=nside,
     )
 
     # --------------------------------------------------------------
@@ -375,7 +356,10 @@ def merge(scratch_dir: Path, output_dir: Path, keep_scratch: bool) -> int:
     summary = []
     for ring in tqdm(np.unique(rings), desc="Bands", disable=None):
         cols = np.flatnonzero(rings == ring)
-        dec_ring = float(hp.pix2ang(NSIDE, int(pixels[cols[0]]), lonlat=True)[1])
+        # The ring is a circle of constant Dec in the epoch frame of the
+        # exposure model; in ICRS its centres scatter around that Dec, and
+        # their mean over the whole ring gives it back.
+        dec_ring = float(centres[cols, 1].mean())
         mu = n_total[:, None] * mu_per_event[None, cols]
         band_lambdas, band_n = lambdas[:, cols], n_sample[:, cols]
 
@@ -383,6 +367,7 @@ def merge(scratch_dir: Path, output_dir: Path, keep_scratch: bool) -> int:
             bands_dir / f"band_ring{ring:03d}.npz",
             ring=ring, dec=dec_ring, skies=skies, n_total=n_total,
             pixels=pixels[cols],                 # (P,)    HEALPix RING index of every column
+            centres=centres[cols],               # (P, 2)  pixel centres [RA, Dec] (deg, ICRS)
             mu_per_event=mu_per_event[cols],     # (P,)
             eps_max=eps_max[cols],               # (P,)
             mu=mu,                               # (S, P)  expected count of every (sky, pixel)

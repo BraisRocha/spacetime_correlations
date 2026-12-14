@@ -319,10 +319,10 @@ def main(seed: int) -> None:
                 lambda_array[i] = stc.lambda_estimator(sample=sample)
                 n_sample_array[i] = sample.n_sample
 
-                pvalues_lambda[i] = stc.lambda_marginal_sf(
-                    lambda_array[i], grid_expected_n[i]
+                pvalues_lambda[i] = stc.lambda_sf(
+                    lambda_array[i], n_sample_array[i]
                 )
-                pvalues_poisson[i] = stc.poisson_mid_p_value(
+                pvalues_poisson[i] = stc.poisson_mid_pvalue(
                     n_sample_array[i], grid_expected_n[i]
                 )
 
@@ -370,7 +370,7 @@ def main(seed: int) -> None:
         expected_n=grid_expected_n,       # (N,)   exposure-weighted background count
         lambda_array=lambda_array,        # (N,)   Lambda statistic per window
         n_sample_array=n_sample_array,    # (N,)   in-window event count per window
-        pvalues_lambda=pvalues_lambda,    # (N,)   marginal Lambda p-value
+        pvalues_lambda=pvalues_lambda,    # (N,)   Lambda p-value given n, Gamma(n - 1, 1)
         pvalues_poisson=pvalues_poisson,  # (N,)   Poisson counting mid-p value
     )
 

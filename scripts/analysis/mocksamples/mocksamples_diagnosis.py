@@ -30,7 +30,6 @@ the first run. Later runs read them from there and only redraw the plots;
 
 from pathlib import Path
 
-import healpy as hp
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
@@ -208,13 +207,10 @@ def compute_gaps(dataset: str, nside: int, project_root: Path) -> dict:
     )
 
     # ------------------------------------------------------------------
-    # Pixels inside the FoV, away from its edge
+    # Pixels lying entirely inside the FoV
     # ------------------------------------------------------------------
     grid = stc.HealpixGrid(exposure_model, nside=nside)
-    pixel_radius_deg = np.degrees(hp.max_pixrad(nside))
-    inside_fov = (
-        np.abs(grid.centres[:, 1] - latitude_pa) + pixel_radius_deg < theta_max_deg
-    )
+    inside_fov = np.isin(grid.pixels, grid.restrict_to_fov().pixels)
     pixels = grid.pixels[inside_fov]
     centres = grid.centres[inside_fov]
 
@@ -239,7 +235,7 @@ def compute_gaps(dataset: str, nside: int, project_root: Path) -> dict:
         # over the whole run in the model's cache, which the expected count
         # and E_max then read with no second pass.
         exposure = np.sort(exposure_model.norm_cumul_exposure(times[mask], centre))
-        window = stc.HealpixWindow(nside=nside, ipix=int(ipix))
+        window = stc.HealpixWindow(nside=nside, ipix=int(ipix), exposure_model=exposure_model)
         mu = window.expected_n_in_window(n_total, exposure_model)
         mu_per_pixel.append(mu)
 

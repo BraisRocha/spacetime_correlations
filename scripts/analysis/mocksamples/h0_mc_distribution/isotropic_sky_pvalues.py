@@ -7,17 +7,18 @@ from the generator of ``SeedSequence(seed, spawn_key=(sky,))``. The default
 sky is above the 25000 of the h0_mc_distribution run, so it is not one of
 its skies.
 
-The pixels are scanned as in the nside=32 blind search: the pixels with
-centre in the field of view, without those with a corner outside it, and
-the exposure of the events of a pixel evaluated at its centre.
+The pixels are scanned as in the nside=32 blind search: the pixels lying
+entirely inside the field of view, and the exposure of the events of a
+pixel evaluated at its centre.
 
 Lambda is computed with two CDF of the gaps between events:
 
 - exponential (``stc.lambda_estimator``);
-- suppressed (``stc.lambda_estimator_suppressed_cdf``).
+- suppressed (``stc.lambda_estimator_bounded``).
 
 The p-value of each is ``P(Lambda >= Lambda_obs | n)`` with the observed
-number of events ``n`` (``stc.lambda_conditional_pvalue_and_sigma``).
+number of events ``n`` (``stc.lambda_sf``, and ``stc.lambda_sigma`` for
+its significance).
 
 Output, in ``output/analysis/mocksamples/isotropic_sky/<dataset>_sky<sky>/``:
 ``results.npz`` (the values of every pixel, NaN where not tested),
@@ -35,7 +36,6 @@ import argparse
 import multiprocessing
 from pathlib import Path
 
-import healpy as hp
 import matplotlib.pyplot as plt
 import numpy as np
 import scipy.stats as scp
@@ -44,7 +44,7 @@ from tqdm import tqdm
 import spacetimecorr as stc
 
 # The import also loads the matplotlibrc of the plots/ folder.
-from h0_pipeline import LATITUDE_PA, NSIDE, PROJECT_ROOT, THETA_MAX_DEG, load_sample_and_model
+from h0_pipeline import NSIDE, PROJECT_ROOT, load_sample_and_model
 from isotropic_scrambling import local_to_icrs_matrices, scramble, zenith_angles
 
 # Lambda -> (legend label, colour).
@@ -86,7 +86,7 @@ def scan_pixel(i: int) -> tuple:
     try:
         values = (
             stc.lambda_estimator(sample=subsample),
-            stc.lambda_estimator_suppressed_cdf(exposure, rate, mu),
+            stc.lambda_estimator_bounded(exposure, rate, mu),
         )
     except ValueError:
         values = (np.nan, np.nan)
@@ -157,10 +157,8 @@ def main(dataset: str, sky: int, seed: int, n_jobs: int) -> None:
 
     grid = stc.HealpixGrid(model, nside=NSIDE)
 
-    # A pixel is inside the field of view when its four corners are.
-    corners = hp.boundaries(NSIDE, grid.pixels, step=1)
-    corners_dec = np.degrees(np.arcsin(corners[:, 2, :]))
-    inside_fov = np.all(np.abs(corners_dec - LATITUDE_PA) < THETA_MAX_DEG, axis=1)
+    # The pixels lying entirely inside the field of view.
+    inside_fov = np.isin(grid.pixels, grid.restrict_to_fov().pixels)
 
     # The events of pixel i of the grid are events[starts[i]:ends[i]].
     event_pixel = grid.pixel_of(sky_ra, sky_dec)
@@ -196,7 +194,8 @@ def main(dataset: str, sky: int, seed: int, n_jobs: int) -> None:
     arrays = {}
     pull = (n_tested - expected_n[tested]) / np.sqrt(expected_n[tested])
     for name in ESTIMATORS:
-        p, s = stc.lambda_conditional_pvalue_and_sigma(lambdas[name][tested], n_tested)
+        p = stc.lambda_sf(lambdas[name][tested], n_tested)
+        s = stc.lambda_sigma(lambdas[name][tested], n_tested)
         pvalues[name], sigmas[name] = p, s
         arrays[f"pvalues_{name}"] = np.full(len(grid), np.nan)
         arrays[f"pvalues_{name}"][tested] = p

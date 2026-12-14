@@ -283,10 +283,10 @@ def main(seed: int) -> None:
     n_sample_T = np.array(n_sample_T)
     n_sample_S = np.array(n_sample_S)
 
-    p_values_bkg = stc.lambda_marginal_sf(lambda_bkg, expected_n)
-    p_values_ST = stc.lambda_marginal_sf(lambda_ST, expected_n)
-    p_values_T = stc.lambda_marginal_sf(lambda_T, expected_n)
-    p_values_S = stc.lambda_marginal_sf(lambda_S, expected_n)
+    p_values_bkg = stc.lambda_sf(lambda_bkg, n_sample_bkg)
+    p_values_ST = stc.lambda_sf(lambda_ST, n_sample_ST)
+    p_values_T = stc.lambda_sf(lambda_T, n_sample_T)
+    p_values_S = stc.lambda_sf(lambda_S, n_sample_S)
 
     # ------------------------------------------------------------------
     # Save outputs and metadata

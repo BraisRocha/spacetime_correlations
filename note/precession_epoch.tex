@@ -1,0 +1,337 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\Tobs}{T_\mathrm{obs}}
+\newcommand{\dedge}{\delta_\mathrm{edge}}
+
+\title{Precession and the exposure:\\ why the analysis works in the frame of an epoch $E$}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5cm}
+
+\section{The question}
+
+Event directions are given in ICRS, which is (to within tens of
+milliarcseconds) the equatorial frame of the year 2000. The exposure, however,
+is set by the geometry of the sky \emph{during the run}, measured from the
+Earth's axis at each time. Precession moves that axis by about
+$20''$ per year, so the two frames drift apart over a twenty-year run. This
+note answers three questions:
+
+\begin{enumerate}
+  \item How large an error does it make to treat ICRS declinations as if they
+        were declinations of date, and why does it matter for the analysis?
+  \item If the analysis is done instead in the equatorial frame of a single
+        epoch $E$, which $E$ is best?
+  \item What error is left after that?
+\end{enumerate}
+
+The short answers: the error is $\simeq 0.08^\circ\cos\alpha$ in declination,
+which near the edge of the field of view becomes a bias of up to $2.8\%$ in
+the exposure, varying as $\cos\alpha$ around each ring of declination. The
+best epoch is the exposure-weighted mean time of the run,
+$E = \int t A\,\dd t / \int A\,\dd t$, which is the same for every direction
+and cancels the error to first order. What remains is second order or cancels
+in~$\Lambda$.
+
+\section{The exposure depends on the declination of date}
+
+A direction $(\alpha,\delta)$ is seen from the observatory, at latitude
+$\ell$, under the zenith angle $\theta(t)$ given by
+\begin{equation}
+  \cos\theta(t) = \sin\ell\,\sin\delta + \cos\ell\,\cos\delta\,\cos h(t),
+  \qquad h(t) = \mathrm{LST}(t) - \alpha,
+  \label{eq:zenith}
+\end{equation}
+where $h$ is the hour angle and LST the local sidereal time. Here $\alpha$
+and $\delta$ are measured from the Earth's rotation axis and equinox
+\emph{at the time} $t$: they are coordinates \emph{of date}. With $A(t)$ the
+active area and $\theta_\mathrm{max}$ the maximum zenith angle, the exposure
+of the direction is
+\begin{equation}
+  \frac{\dd\mathcal{E}}{\dd\Omega}
+  = \int A(t)\, H\!\left(\theta_\mathrm{max}-\theta(t)\right)\cos\theta(t)\,\dd t .
+\end{equation}
+Averaged over a sidereal day, the geometric factor depends on $\delta$ only.
+Calling this daily factor $g(\delta)$,
+\begin{equation}
+  \frac{\dd\mathcal{E}}{\dd\Omega} \simeq \int A(t)\, g\!\left(\delta(t)\right)\dd t ,
+  \label{eq:exposure}
+\end{equation}
+and $g$ is, up to normalisation, the package's \texttt{spatial\_exposure}.
+
+\section{Precession moves the axis}
+
+The Earth's axis describes a cone of half-opening $23.4^\circ$ in about
+$25\,800$ years. The coordinates of date of a fixed direction therefore
+change slowly. To first order,
+\begin{equation}
+  \frac{\dd\alpha}{\dd t} = m + n\sin\alpha\tan\delta, \qquad
+  \frac{\dd\delta}{\dd t} = n\cos\alpha, \qquad
+  m \simeq 46.1''/\mathrm{yr},\quad n \simeq 20.0''/\mathrm{yr}.
+\end{equation}
+Only $\delta$ enters~\eqref{eq:exposure}. For a direction with ICRS
+coordinates $(\alpha, \delta_\mathrm{ICRS})$, the declination of date is
+\begin{equation}
+  \delta_\mathrm{date}(t) \simeq \delta_\mathrm{ICRS} + n\cos\alpha\,(t-2000).
+  \label{eq:ddate}
+\end{equation}
+
+\section{The error of using ICRS declinations}
+
+\subsection{Size of the declination error}
+
+The previous code used $\delta_\mathrm{ICRS}$ in place of
+$\delta_\mathrm{date}$, so at each time its declination was wrong by
+$n\cos\alpha\,(t-2000)$. Over a run from 2004 to 2023 this error has a single
+sign and grows from about $80''$ to about $460''$. The exposure integrates
+over the run, so what matters is its average weighted by the area,
+\begin{equation}
+  \langle\Delta\delta\rangle = n\cos\alpha\,(E-2000), \qquad
+  E = \frac{\int t\,A(t)\,\dd t}{\int A(t)\,\dd t}.
+\end{equation}
+For dataset\_2, $E = 2014.6$ and
+$\langle\Delta\delta\rangle \simeq 20''\times 14.6 \simeq 0.081^\circ\cos\alpha$.
+
+\subsection{Why it matters only near the edge of the field of view}
+
+A direction is in the field of view when $\theta<\theta_\mathrm{max}$,
+i.e.\ by~\eqref{eq:zenith} when $\cos h > c(\delta)$ with
+\begin{equation}
+  c(\delta) = \frac{\cos\theta_\mathrm{max} - \sin\ell\,\sin\delta}{\cos\ell\,\cos\delta}.
+\end{equation}
+At the northern edge of the field of view,
+$\dedge = \ell + \theta_\mathrm{max} = -35.15^\circ + 60^\circ = 24.85^\circ$,
+we have $c = 1$: the direction just touches $\theta_\mathrm{max}$ at transit
+($h=0$). Slightly south of the edge, $1-c$ grows linearly with the distance
+$d = \dedge - \delta$, and the direction is seen during the hour angles
+$|h|<h_m$ with $\cos h_m = c$. Since $1-\cos h_m \simeq h_m^2/2$,
+\begin{equation}
+  h_m \propto \sqrt{d}.
+\end{equation}
+Close to the edge $\cos\theta \simeq \cos\theta_\mathrm{max}$ during the
+whole visible arc, so $g \propto 2 h_m\cos\theta_\mathrm{max}$ and
+\begin{equation}
+  g(\delta) \propto \sqrt{\dedge-\delta}, \qquad
+  \frac{\dd\ln g}{\dd\delta} = -\frac{1}{2(\dedge-\delta)}.
+\end{equation}
+The relative exposure error is therefore roughly
+\begin{equation}
+  b \simeq \left|\frac{\dd\ln g}{\dd\delta}\right|\langle\Delta\delta\rangle
+  = \frac{0.081^\circ\cos\alpha}{2(\dedge-\delta)} .
+  \label{eq:bias}
+\end{equation}
+The derivative of $g$ diverges at the edge, which is what amplifies a
+$0.08^\circ$ shift into a percent-level error. Table~\ref{tab:bias} compares
+the estimate~\eqref{eq:bias} with the exact values for dataset\_2 (ring
+numbers refer to the HEALPix grid with \texttt{nside} $=32$). The square-root
+law captures the mechanism and is less accurate far from the edge, where it
+no longer holds.
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{rrrrr}
+    \toprule
+    Ring & $\delta$ & $\dedge-\delta$ & Estimate~\eqref{eq:bias} & Exact \\
+    \midrule
+    45 & $23.3^\circ$ & $1.5^\circ$ & $2.6\%$ & $2.8\%$ \\
+    48 & $19.5^\circ$ & $5.4^\circ$ & $0.75\%$ & $0.86\%$ \\
+    64 & $0^\circ$ & $24.9^\circ$ & $0.16\%$ & $0.21\%$ \\
+    \bottomrule
+  \end{tabular}
+  \caption{Exposure bias of the ICRS declination at $\alpha = 0^\circ$
+  (it scales as $\cos\alpha$).}
+  \label{tab:bias}
+\end{table}
+
+\subsection{Consequence for the analysis}
+
+The error goes as $\cos\alpha$, so a ring of constant ICRS declination is not
+a ring of constant exposure: in ring 45, pixels near $\alpha=0^\circ$ get
+$+2.8\%$ and pixels near $\alpha=180^\circ$ get $-2.8\%$.
+
+The H0 null distribution of $\Lambda$ is pooled over all the pixels of a
+ring, assuming they are statistically identical. The H0 skies are converted
+to ICRS with astropy, which includes precession, so each pixel of the
+simulation carries its own bias, but pooling averages $\cos\alpha$ to zero
+around the ring. Each pixel of the data, with its own bias, is then compared
+with a null without it. In ring 45 the local p-values are wrong by factors of
+$0.84$ to $1.25$ at $p=10^{-3}$. The global p-value remains valid.
+
+\section{Choosing the epoch}
+
+\subsection{Derivation}
+
+Fix the axis at a single time $E$ instead of at 2000, i.e.\ use the
+declination $\delta_E = \delta_\mathrm{ICRS} + n\cos\alpha\,(E-2000)$. By
+\eqref{eq:ddate}, the error at each time becomes
+\begin{equation}
+  \delta_\mathrm{date}(t) - \delta_E = n\cos\alpha\,(t-E).
+\end{equation}
+Expanding $g$ around $\delta_E$ in~\eqref{eq:exposure}, the error in the
+exposure is
+\begin{equation}
+\begin{split}
+  \Delta\mathcal{E}
+  &= \int A(t)\left[g(\delta_\mathrm{date}(t)) - g(\delta_E)\right]\dd t \\
+  &\simeq g'(\delta_E)\, n\cos\alpha \int A(t)\,(t-E)\,\dd t
+  + \tfrac12 g''(\delta_E)\, n^2\cos^2\!\alpha \int A(t)\,(t-E)^2\,\dd t .
+\end{split}
+  \label{eq:expansion}
+\end{equation}
+The first-order term vanishes when
+\begin{equation}
+  \int A(t)\,(t-E)\,\dd t = 0
+  \quad\Longleftrightarrow\quad
+  E = \frac{\int t\,A(t)\,\dd t}{\int A(t)\,\dd t},
+  \label{eq:epoch}
+\end{equation}
+the exposure-weighted mean time of the run: its centre of mass in time, with
+$A(t)$ as the mass. The errors before and after $E$ then cancel exactly at
+first order. Three remarks:
+
+\begin{itemize}
+  \item \textbf{One epoch for the whole sky.} The weight $A(t)$ is the same
+        for every direction, and $g'$ factors out of the integral. The
+        condition~\eqref{eq:epoch} depends on neither $\alpha$ nor $\delta$,
+        so a single $E$ cancels the first-order error everywhere at once.
+  \item \textbf{Not the midpoint.} The array grew during 2004--2008, so the
+        early years carry less area and the centre of mass lies later than
+        the midpoint: $E = 2014.635$ for dataset\_2, against a midpoint of
+        $2013.50$.
+  \item \textbf{The previous code is the case $E=2000$.} Its bias is the
+        first-order term of~\eqref{eq:expansion} with $E-2000 \neq 0$.
+\end{itemize}
+
+\subsection{Computation with a stepwise area}
+
+The area is given as steps: $A_i$ on $[a_i, b_i]$, with times in seconds
+since the start of the run $t_0$. The integrals in~\eqref{eq:epoch} become
+sums,
+\begin{gather}
+  \int t\,A\,\dd t = \sum_i A_i \int_{a_i}^{b_i} t\,\dd t
+  = \sum_i A_i\,\frac{(b_i-a_i)(b_i+a_i)}{2}, \qquad
+  \int A\,\dd t = \sum_i A_i\,(b_i-a_i) = \langle A\rangle\,\Tobs, \\[4pt]
+  t_\mathrm{mean} = \frac{\sum_i A_i\,(b_i-a_i)(b_i+a_i)/2}{\langle A\rangle\,\Tobs},
+  \qquad
+  E = t_0\,[\text{Julian years, TT}] + \frac{t_\mathrm{mean}}{365.25\times 86400\ \mathrm{s}},
+\end{gather}
+and $E$ is rounded to $0.1$ yr. This is the computation in
+\texttt{ExposureModel.\_\_init\_\_}.
+
+\paragraph{Example.} Area $A$ over 2004--2014, then $3A$ over 2014--2024:
+\begin{equation}
+  E = \frac{A\cdot 10\cdot 2009 + 3A\cdot 10\cdot 2019}{A\cdot 10 + 3A\cdot 10}
+    = \frac{2009 + 3\cdot 2019}{4} = 2016.5,
+\end{equation}
+while the midpoint is 2014.0: the area pulls the epoch towards the years in
+which it is larger.
+
+\paragraph{Details.}
+\begin{itemize}
+  \item $(b-a)(b+a)$ is used instead of $b^2-a^2$ because $b\sim 6\times10^8$ s:
+        $b^2-a^2$ subtracts two large numbers and loses precision, the
+        product form does not.
+  \item A Julian year is exactly $365.25$ days, and J2000.0 is
+        JD $2451545.0$ in the TT time scale. The precession matrix takes the
+        epoch as JD$_\mathrm{TT} = 2451545.0 + (E-2000)\times 365.25$, which is
+        why $t_0$ is converted to TT.
+  \item Rounding to $0.1$ yr moves $E$ by at most $0.05$ yr, about $1''$ of
+        rotation, which changes the exposure by less than $10^{-4}$ even in
+        ring 45. It gives a short epoch (2014.6) that output files can record
+        and compare.
+\end{itemize}
+
+\section{The rotation to the epoch frame}
+
+The precession matrix $P(E)$ (IAU 2006 precession with frame bias,
+\texttt{erfa.pmat06}) takes the ICRS unit vector of a direction to the frame
+of the \emph{mean} equator and equinox of $E$, the \emph{epoch frame}:
+\begin{equation}
+  \mathbf{v}_E = P(E)\,\mathbf{v}_\mathrm{ICRS}, \qquad
+  \mathbf{v} = (\cos\delta\cos\alpha,\ \cos\delta\sin\alpha,\ \sin\delta).
+\end{equation}
+\emph{Mean} means without nutation, a wobble of the axis of up to $9''$ with
+an $18.6$-year period. Over a run of about twenty years it averages out;
+freezing one snapshot of it would add an error of about $0.09\%$ in ring 45.
+$P(E)$ is a rotation, so its transpose is the inverse.
+
+In the package, directions are given and returned in ICRS. Each public
+method of \texttt{ExposureModel} rotates its input to the epoch frame once,
+and works there internally. The HEALPix grid will be laid out in the epoch
+frame, so that a ring is a circle of constant $\delta_E$, along which the
+exposure is the same and pooling the H0 null over the ring is again exact.
+None of this needs to be handled by the user.
+
+\section{What remains}
+
+\begin{table}[h]
+  \centering
+  \begin{tabular}{p{3.6cm}p{3.6cm}p{7.6cm}}
+    \toprule
+    Effect & Size (ring 45) & Why it remains \\
+    \midrule
+    Second-order term of~\eqref{eq:expansion}
+      & $\lesssim 0.01\%$ of the exposure
+      & $\propto n^2\sigma_t^2$, with $\sigma_t = 4.79$ yr the area-weighted
+        spread of times. \\[3pt]
+    Drift within the run
+      & $\simeq 0.05^\circ$ at the ends of the run; local exposure rate off
+        by up to $\simeq 2\%$
+      & No fixed frame removes it. It changes the \emph{shape} of the
+        cumulative exposure $\varepsilon(t)$, not its total, and its effect
+        on $\Lambda$ is $\lesssim 0.002\sigma$ because it cancels between
+        consecutive gaps. \\[3pt]
+    Hour angle ($\alpha_E$ for $\alpha_\mathrm{date}$)
+      & $\sim 10^{-5}$
+      & It only shifts the time of the daily passage, which cancels over
+        whole days. \\[3pt]
+    Non-uniform sidereal coverage (not precession)
+      & $\simeq 0.25\%$ around a ring
+      & $A(t)$ does not average evenly over sidereal time in a finite run.
+        Already in the model. \\
+    \bottomrule
+  \end{tabular}
+  \caption{Effects left after working in the epoch frame.}
+  \label{tab:remain}
+\end{table}
+
+The second row answers a natural question: events of 2020 are also off with
+respect to an epoch of 2014.6, by $n\cos\alpha\,(2020-E)$. This is true, and
+it is what the drift is. But it has opposite signs before and after $E$, so
+the \emph{total} exposure is right to first order, and the effect on the
+shape of $\varepsilon(t)$ is far below the statistical resolution of
+$\Lambda$. With the epoch frame, the ratios of pooled to per-pixel p-values in
+ring 45 are $0.96$--$1.04$, consistent with simulation noise plus the
+sidereal-coverage floor.
+
+\section{Summary}
+
+\begin{enumerate}
+  \item The exposure depends on the declination of date, $\delta_\mathrm{date}$.
+  \item The ICRS declination differs from it by $n\cos\alpha\,(t-2000)$,
+        $0.081^\circ\cos\alpha$ on average over the run.
+  \item Near the edge $g\propto\sqrt{\dedge-\delta}$, which amplifies the
+        error to $2.8\%$ in ring 45, varying as $\cos\alpha$. This breaks
+        the pooling of the H0 null over rings.
+  \item Fixing the axis at $E = \int tA\,\dd t/\int A\,\dd t$ cancels the
+        error to first order, with the same $E$ for every direction.
+  \item With a stepwise area, $E$ is the sum of
+        Section~5.2, rounded to $0.1$ yr ($2014.6$ for dataset\_2).
+  \item Directions are rotated to the mean equator and equinox of $E$ inside
+        the package, and the grid is laid out there.
+  \item What remains is second order or cancels in $\Lambda$.
+\end{enumerate}
+
+\end{document}

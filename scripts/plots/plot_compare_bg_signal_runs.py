@@ -146,12 +146,12 @@ def main(run_dirs: list[str | Path],
 
     # Poisson p-values, derived from n_sample
     for r, lbl in zip(runs, labels):
-        p_bkg = stc.poisson_mid_p_value(r["n_sample_bkg"], expected_n)
+        p_bkg = stc.poisson_mid_pvalue(r["n_sample_bkg"], expected_n)
         ax.hist(p_bkg, bins=p_edges, density=True,
                 histtype="step", linewidth=1.2, color="0.5", linestyle="--",
                 label=f"n bkg ({lbl})" if r is runs[0] else None)
     for r, lbl in zip(runs, labels):
-        p_flare = stc.poisson_mid_p_value(r["n_sample_flare"], expected_n)
+        p_flare = stc.poisson_mid_pvalue(r["n_sample_flare"], expected_n)
         ax.hist(p_flare, bins=p_edges, density=True,
                 histtype="step", linewidth=1.5, linestyle="--",
                 label=f"n flare ({lbl})")

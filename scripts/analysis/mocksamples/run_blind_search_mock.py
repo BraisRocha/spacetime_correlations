@@ -11,12 +11,12 @@ The pipeline is:
        the active area A(t) of the SD-1500 array, minute by minute, and
        ``t0`` and ``tf`` the first and last events.
     2. Windows: the pixels at ``h0_pipeline.NSIDE`` lying entirely inside
-       the field of view (``h0_pipeline.fov_pixels``). Every event is
-       assigned to its pixel.
+       the field of view (``HealpixGrid(...).restrict_to_fov()``), the same
+       as in the H0 Monte Carlo. Every event is assigned to its pixel.
     3. For every pixel, the expected count ``mu = N E(pixel) / E_sky``
        and, with at least 2 events, the normalised cumulative exposure of
        its events at the pixel centre (``ExposureModel.norm_cumul_exposure``)
-       and the suppressed Lambda (``stc.lambda_estimator_suppressed_cdf``)
+       and the suppressed Lambda (``stc.lambda_estimator_bounded``)
        with the rate ``mu / eps(tf)``.
 
 No p-values are computed here: they come from the H0 distributions of
@@ -56,7 +56,7 @@ from spacetimecorr.io import setup_logger, make_run_dir, write_metadata
 sys.path.insert(0, str(Path(__file__).resolve().parent / "h0_mc_distribution"))
 from h0_pipeline import (  # noqa: E402
     ACTIVE_AREA_PATH, ALTITUDE_PA, LATITUDE_PA, LONGITUDE_PA, NSIDE, PROJECT_ROOT,
-    THETA_MAX_DEG, fov_pixels, load_sample_and_model,
+    THETA_MAX_DEG, load_sample_and_model,
 )
 
 
@@ -114,17 +114,15 @@ def main(dataset: str, submission_id: str | None = None) -> None:
     # ------------------------------------------------------------------
     # 2) Windows: the pixels inside the FoV, and the events of each
     # ------------------------------------------------------------------
-    pixels, rings = fov_pixels()
-    windows = [stc.HealpixWindow(nside=NSIDE, ipix=int(p)) for p in pixels]
-    centres = np.array([w.centre for w in windows])
-    n_windows = pixels.size
+    grid = stc.HealpixGrid(exposure_model, NSIDE).restrict_to_fov()
+    pixels, rings, centres = grid.pixels, grid.rings, grid.centres
+    windows = list(grid)
+    n_windows = len(grid)
 
-    # Column of every pixel of the sphere in the arrays below, -1 for the
-    # pixels not in the field of view. The events are sorted by column, so
-    # that the events of every pixel are one slice of `order`.
-    column = np.full(hp.nside2npix(NSIDE), -1)
-    column[pixels] = np.arange(n_windows)
-    event_col = column[hp.ang2pix(NSIDE, ra, dec, lonlat=True)]
+    # Column of every event in the arrays below (its position in the grid),
+    # -1 outside the field of view. The events are sorted by column, so that
+    # the events of every pixel are one slice of `order`.
+    event_col = grid.index_of(ra, dec)
     kept = np.flatnonzero(event_col >= 0)
     order = kept[np.argsort(event_col[kept], kind="stable")]
     col_edges = np.searchsorted(event_col[order], np.arange(n_windows + 1))
@@ -165,7 +163,7 @@ def main(dataset: str, submission_id: str | None = None) -> None:
         if events.size < 2:
             continue
         try:
-            lambda_array[j] = stc.lambda_estimator_suppressed_cdf(
+            lambda_array[j] = stc.lambda_estimator_bounded(
                 exposure, expected_n[j] / eps_max[j], expected_n[j],
             )
         except ValueError:
@@ -189,11 +187,13 @@ def main(dataset: str, submission_id: str | None = None) -> None:
         outdir / "results.npz",
         pixels=pixels,                    # (W,)   HEALPix RING index of every pixel
         rings=rings,                      # (W,)   ring of every pixel, 1 at the north pole
-        centres=centres,                  # (W, 2) pixel centres [RA, Dec] (deg)
+        centres=centres,                  # (W, 2) pixel centres [RA, Dec] (deg, ICRS)
         n_sample_array=n_sample_array,    # (W,)   events per pixel
         expected_n=expected_n,            # (W,)   mu = N E(pixel) / E_sky
         eps_max=eps_max,                  # (W,)   eps(tf) at the pixel centre
         lambda_array=lambda_array,        # (W,)   suppressed Lambda; NaN with n < 2 or failed
+        epoch_year=exposure_model.epoch_year,  #   epoch of the frame of the pixels (yr)
+        nside=NSIDE,
     )
 
     elapsed = time.time() - start_time

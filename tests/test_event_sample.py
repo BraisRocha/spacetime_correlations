@@ -6,7 +6,7 @@ import scipy.stats as scp
 from astropy.time import Time
 
 from spacetimecorr import EventSample, Flare, HealpixWindow, SkyWindow
-from spacetimecorr.statistics import lambda_estimator, lambda_marginal_sf
+from spacetimecorr.statistics import lambda_estimator, lambda_sf
 
 
 # -------------------------------------------------------------------------
@@ -144,15 +144,19 @@ def test_full_sky_has_flare_false(exposure_model, t0, tf, rng):
 
 
 def test_full_sky_dec_follows_spatial_exposure(exposure_model, t0, tf, rng):
-    """Dec is distributed as spatial_exposure(dec) * cos(dec) (KS test)."""
+    """Dec in the epoch frame is distributed as spatial_exposure * cos(dec)
+    (KS test)."""
+    from spacetimecorr._frames import rotate
+
     s = EventSample.full_sky(n_total=50_000, exposure_model=exposure_model, t0=t0, tf=tf, rng=rng)
+    _, dec_e = rotate(s.ra, s.dec, exposure_model._to_epoch)
 
     grid = np.linspace(-90.0, 90.0, 20001)
-    pdf = exposure_model.spatial_exposure(grid) * np.cos(np.deg2rad(grid))
+    pdf = exposure_model._spatial_exposure_epoch(grid) * np.cos(np.deg2rad(grid))
     cdf = np.concatenate([[0.0], np.cumsum(0.5 * (pdf[1:] + pdf[:-1]))])
     cdf /= cdf[-1]
 
-    result = scp.kstest(s.dec, lambda x: np.interp(x, grid, cdf))
+    result = scp.kstest(dec_e, lambda x: np.interp(x, grid, cdf))
     assert result.pvalue > 1e-3
 
 
@@ -329,7 +333,7 @@ def test_select_subsample_with_mask_matches_filter(window, exposure_model, t0, t
 
 def test_select_subsample_healpix_window_without_mask(exposure_model, t0, tf, rng):
     parent = EventSample.full_sky(n_total=20_000, exposure_model=exposure_model, t0=t0, tf=tf, rng=rng)
-    pixel = HealpixWindow(nside=8, ipix=500)   # dec ~ -19.5, well inside the FoV
+    pixel = HealpixWindow(nside=8, ipix=500, exposure_model=exposure_model)   # dec ~ -19.5, well inside the FoV
     sub = parent.select_subsample(pixel)
     assert sub.n_sample > 0
     assert np.all(pixel.contains(sub.ra, sub.dec))
@@ -803,8 +807,8 @@ def test_in_window_pvalue_uniform_under_h0(
 
     For each trial: draw a per-window background sample, assign
     directional exposure, compute the Lambda statistic, convert to a
-    p-value through the marginal Lambda survival function evaluated at
-    ``mu = expected_n``.  Under H0 the resulting p-values should be
+    p-value through the Gamma(n - 1, 1) survival function at the trial's
+    own event count n.  Under H0 the resulting p-values should be
     ``Uniform(0, 1)``; a one-sample KS test guards against bias in any
     stage of the pipeline (sampler, exposure assignment, or reference
     distribution).
@@ -814,6 +818,7 @@ def test_in_window_pvalue_uniform_under_h0(
 
     rng = np.random.default_rng(seed)
     lambdas = np.empty(n_trials)
+    n_events = np.empty(n_trials, dtype=int)
     for i in range(n_trials):
         s = EventSample.in_window(
             window=window, n_total=n_total, exposure_model=exposure_model,
@@ -821,7 +826,8 @@ def test_in_window_pvalue_uniform_under_h0(
         )
         s.assign_cumul_exposure(window, exposure_model)
         lambdas[i] = lambda_estimator(s)
+        n_events[i] = s.n_sample
 
-    pvals = lambda_marginal_sf(lambdas, mu=float(s.expected_n))
+    pvals = lambda_sf(lambdas, n_events)
     ks_p = float(scp.kstest(pvals, "uniform").pvalue)
     assert ks_p > 0.01

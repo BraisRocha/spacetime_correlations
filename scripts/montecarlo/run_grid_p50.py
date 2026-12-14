@@ -311,10 +311,10 @@ def main(
     # Per-simulation p-values, shaped (1, 1, n_sims) for grid merging.
     # ------------------------------------------------------------------
     pvalues_lambda = np.asarray(
-        stc.lambda_marginal_sf(lambda_flare, expected_n), dtype=float,
+        stc.lambda_sf(lambda_flare, n_sample_window), dtype=float,
     )
     pvalues_poisson = np.asarray(
-        stc.poisson_mid_p_value(n_sample_window, expected_n), dtype=float,
+        stc.poisson_mid_pvalue(n_sample_window, expected_n), dtype=float,
     )
 
     durations_arr = np.array([flare_duration.to_value(u.day)], dtype=float)

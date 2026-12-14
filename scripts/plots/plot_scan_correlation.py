@@ -76,10 +76,12 @@ def main(results_dir: str | Path) -> None:
     q_T = np.quantile(lambda_T, [0.05, 0.5])
     q_S = np.quantile(lambda_S, [0.05, 0.5])
 
-    qp_bkg = stc.lambda_marginal_sf(q_bkg, expected_n)
-    qp_ST = stc.lambda_marginal_sf(q_ST, expected_n)
-    qp_T = stc.lambda_marginal_sf(q_T, expected_n)
-    qp_S = stc.lambda_marginal_sf(q_S, expected_n)
+    # Disabled: the p-value of a Lambda quantile came from the removed
+    # marginal null, which needs no n. Gamma(n - 1, 1) needs one; to revisit.
+    # qp_bkg = stc.lambda_marginal_sf(q_bkg, expected_n)
+    # qp_ST = stc.lambda_marginal_sf(q_ST, expected_n)
+    # qp_T = stc.lambda_marginal_sf(q_T, expected_n)
+    # qp_S = stc.lambda_marginal_sf(q_S, expected_n)
 
     fig, ax = plt.subplots(figsize=(8, 5))
 
@@ -103,17 +105,17 @@ def main(results_dir: str | Path) -> None:
     quantiles_dict = {
         "ST": {
             "q": q_ST,
-            "p": qp_ST,
+            # "p": qp_ST,
             "color": patches_ST[0].get_edgecolor(),
         },
         "T": {
             "q": q_T,
-            "p": qp_T,
+            # "p": qp_T,
             "color": patches_T[0].get_edgecolor(),
         },
         "S": {
             "q": q_S,
-            "p": qp_S,
+            # "p": qp_S,
             "color": patches_S[0].get_edgecolor(),
         },
         # "bkg": {

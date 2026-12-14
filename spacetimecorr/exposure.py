@@ -3,7 +3,7 @@ Exposure of a ground array, by direction and over the whole sky.
 
 The exposure of a ground array is::
 
-    E = ∫_sky dOmega ∫_array ∫_{t0}^{tf}
+    ℰ = ∫_sky dOmega ∫_array ∫_{t0}^{tf}
             P(E, theta, phi, t, ...) cos(theta) dA dt
 
 in km² sr yr, where ``cos(theta) dA`` is the effective area the array
@@ -28,10 +28,10 @@ latitude and the source declination. It provides:
   (:meth:`ExposureModel.spatial_exposure`) and the thinning of candidate
   directions by it (:meth:`ExposureModel.detect_directions`), used to
   draw whole-sky samples,
-- helpers for sampling event times under the directional-exposure
-  distribution (used by :class:`~spacetimecorr.flare.Flare` and by
-  :class:`~spacetimecorr.event_sample.EventSample` when assigning
-  exposures).
+- the thinning of candidate event times by the detection probability
+  (:meth:`ExposureModel.detect_times`), and the sampling of normalised
+  cumulative-exposure values as a homogeneous Poisson process in exposure
+  (:meth:`ExposureModel.sample_iso_cumul_exposure`).
 
 Events whose zenith angle exceeds ``theta_max_deg`` are rejected; the
 default 60° matches the Auger SD standard analysis cut.
@@ -40,6 +40,20 @@ The area ``A(t)`` is taken from the observatory: constant, or piecewise
 constant when ``observatory.area`` is given as steps. The efficiency ``P``
 may be supplied per event to :meth:`ExposureModel.detection_probability`;
 the cumulative exposure assumes ``P = 1``.
+
+Directions are given and returned in ICRS. The exposure depends on the
+declination measured from the Earth's axis during the run, which
+precession moves away from the ICRS axis by about 20 arcsec per year.
+Internally, every direction is therefore rotated to the mean equator and
+equinox of the epoch (the *epoch frame*)::
+
+    epoch_year = ∫ t A(t) dt / ∫ A(t) dt      over [t0, tf], rounded to 0.1 yr
+
+At this epoch the declination errors of the early and late parts of the
+run cancel to first order in the exposure over ``[t0, tf]``; the
+cumulative exposure at intermediate times keeps a drift, up to about
+0.05° in declination at the ends of a twenty-year run. The mean equator
+is used because nutation (up to about 9 arcsec) averages out over the run.
 """
 
 from __future__ import annotations
@@ -51,6 +65,7 @@ import numpy as np
 from astropy.time import Time
 
 from . import _exposure_math as _m
+from . import _frames
 from .observatory import Observatory
 
 
@@ -58,10 +73,7 @@ class ExposureModel:
     """
     Directional exposure model for a fixed source direction.
 
-    This class provides:
-      - detection probability in [0, 1]
-      - cumulative directional exposure, normalised or in km² sr yr
-      - Bernoulli thinning of candidate event times
+    What it provides is listed in the module docstring.
 
     Notes
     -----
@@ -70,9 +82,17 @@ class ExposureModel:
     each candidate event with that probability reproduces the directional
     exposure by Monte Carlo. See :meth:`detection_probability` and
     :meth:`detect_times`.
+
+    Public methods take and return ICRS directions; private methods work
+    in the epoch frame (see the module docstring).
+
+    Attributes
+    ----------
+    epoch_year : float
+        Epoch of the frame, as a Julian year (TT), e.g. 2014.6.
     """
 
-    SIDEREAL_DAY_SEC = 86164.0905
+    SIDEREAL_DAY_SEC = 86164.0905         # s: one sidereal day, 2 pi of hour angle
     SECONDS_PER_YEAR = 365.25 * 86400.0   # Julian year
 
     def __init__(
@@ -93,6 +113,9 @@ class ExposureModel:
             largest value ``observatory.max_area`` is taken as ``A_max``.
         t0, tf : astropy.time.Time
             Start and end of the observation interval. Must satisfy ``tf > t0``.
+            When the area is given as steps, ``[t0, tf]`` must lie within the
+            time they cover, from the beginning of the first step to the end
+            of the data.
         rng : numpy.random.Generator
             Random stream used by the Bernoulli thinning and exposure-space
             samplers. Typically obtained from :class:`RNGManager`.
@@ -126,7 +149,7 @@ class ExposureModel:
         self.theta_max_deg = float(theta_max_deg)
         self._cos_theta_max = math.cos(math.radians(self.theta_max_deg))
         self._lat_rad = math.radians(self.observatory.latitude)
-        self._sidereal_rate = 2.0 * math.pi / self.SIDEREAL_DAY_SEC
+        self._sidereal_rate = 2.0 * math.pi / self.SIDEREAL_DAY_SEC   # rad/s
 
         # Observation span, held in both units. The cumulative exposure
         # integral comes out in seconds; dividing by `_t_obs_sec` is what
@@ -146,21 +169,37 @@ class ExposureModel:
 
         # Active area A(t) as steps over [t0, tf]: the step edges in seconds
         # since t0 (from 0 to T_obs) and A on each step, in km^2. A constant
-        # area is a single step over the run: given as starting at t0 and,
-        # for the end-of-data check in `_steps_in_run`, again at tf.
+        # area is a single step over the run.
         area = self.observatory.area
-        if not isinstance(area, tuple):
-            area = (Time([self.t0, self.tf]), np.array([area, area]))
-        self._area_edges_sec, self._area_km2 = self._steps_in_run(*area)
+        if isinstance(area, tuple):
+            self._area_edges_sec, self._area_km2 = self._steps_in_run(*area)
+        else:
+            self._area_edges_sec = np.array([0.0, self._t_obs_sec])
+            self._area_km2 = np.array([float(area)])
 
         # Time average <A> of the active area over the run, in km^2. The
         # whole-sky exposure is pi sin^2(theta_max) <A> T_obs.
         self._mean_area_km2 = float(
             np.sum(self._area_km2 * np.diff(self._area_edges_sec)) / self._t_obs_sec
         )
+        if self._mean_area_km2 == 0.0:
+            raise ValueError("The active area is zero over the whole of [t0, tf].")
+
+        # Epoch of the frame, as a Julian year (TT): ∫ t A(t) dt / ∫ A(t) dt
+        # (see the module docstring). On a step [a, b] the numerator is
+        # A (b^2 - a^2) / 2. Rounding to 0.1 yr changes exposures by < 1e-4.
+        # `_to_epoch` rotates ICRS to the epoch frame.
+        a, b = self._area_edges_sec[:-1], self._area_edges_sec[1:]
+        t_mean_sec = 0.5 * np.sum(self._area_km2 * (b - a) * (b + a)) / (
+            self._mean_area_km2 * self._t_obs_sec
+        )
+        self.epoch_year = round(
+            float(self.t0.tt.jyear) + t_mean_sec / self.SECONDS_PER_YEAR, 1
+        )
+        self._to_epoch = _frames.precession_matrix(self.epoch_year)
 
         # Cached sidereal time at t0 (function of observatory + t0 only).
-        # Used by `_continuous_hour_angle`; precomputing it here avoids
+        # Used by `_hour_angle`; precomputing it here avoids
         # rebuilding an astropy `Time` object and re-evaluating
         # `sidereal_time("mean")` on every call.
         self._sidereal_t0_rad = float(
@@ -169,8 +208,8 @@ class ExposureModel:
             .rad
         )
 
-        # Exposure per solid angle over the whole run, dE/dOmega(tf), keyed
-        # by (RA_deg, Dec_deg). Internal, in km^2 yr: the public methods
+        # Exposure per solid angle over the whole run, dℰ/dOmega(tf), keyed
+        # by (RA_deg, Dec_deg) in the epoch frame. Internal, in km^2 yr: the public methods
         # either normalise it or multiply it by the solid angle of a window.
         # Filled by `_directional_exposure`, which reaches tf on every call.
         self._max_exposure_cache: dict[tuple[float, float], float] = {}
@@ -180,7 +219,7 @@ class ExposureModel:
         # poles, since the maximum can sit at one of them (at the Auger site
         # it is the south pole, which never leaves the field of view).
         self._max_spatial_exposure = float(
-            np.max(self.spatial_exposure(np.linspace(-90.0, 90.0, 18001)))
+            np.max(self._spatial_exposure_epoch(np.linspace(-90.0, 90.0, 18001)))
         )
 
     # -------------------------------------------------------------------------
@@ -229,13 +268,16 @@ class ExposureModel:
         if np.any(t < self.t0) or np.any(t > self.tf):
             raise ValueError("All times must satisfy t0 <= t <= tf.")
 
-    def _validate_centre(self, centre: np.ndarray) -> tuple[float, float]:
+    def _centre_in_epoch(self, centre: np.ndarray) -> tuple[float, float]:
         """
-        Coerce ``centre`` to ``(RA_deg, Dec_deg)`` floats and validate
-        both shape and value ranges (RA in ``[0, 360)``, Dec in
-        ``[-90, 90]``). Mirrors the validation done by :class:`SkyWindow`
-        and :class:`Flare` so that nonphysical centres do not silently
-        propagate through trigonometric expressions.
+        Validate an ICRS ``centre`` and return it in the epoch frame, as
+        ``(RA_deg, Dec_deg)`` floats.
+
+        Checks the shape and the ranges (RA in ``[0, 360)``, Dec in
+        ``[-90, 90]``), as :class:`SkyWindow` and :class:`Flare` do, so that
+        nonphysical centres do not silently propagate through trigonometric
+        expressions. Every public method taking a centre converts it here,
+        and only here.
         """
         c = np.asarray(centre, dtype=float)
         if c.size != 2:
@@ -247,19 +289,17 @@ class ExposureModel:
             raise ValueError(f"RA must be in [0, 360); got {ra_deg}.")
         if not (-90.0 <= dec_deg <= 90.0):
             raise ValueError(f"Dec must be in [-90, 90]; got {dec_deg}.")
-        return ra_deg, dec_deg
-    
-    def _continuous_hour_angle(self, t: Time, ra_deg: float) -> np.ndarray:
-        """
-        Continuous hour angle in radians, referenced to t0.
-        """
-        ra_rad = np.deg2rad(ra_deg)
+        ra_e, dec_e = _frames.rotate(ra_deg, dec_deg, self._to_epoch)
+        return float(ra_e), float(dec_e)
 
-        h0 = self._sidereal_t0_rad - ra_rad
+    def _hour_angle(self, dt_sec, ra_deg: float):
+        """
+        Continuous hour angle in radians, ``dt_sec`` seconds after t0, for an
+        RA in the epoch frame (deg).
+        """
+        h0 = self._sidereal_t0_rad - math.radians(ra_deg)
+        return h0 + self._sidereal_rate * dt_sec
 
-        dt_sec = (t - self.t0).to_value("sec")
-        return h0 + 2.0 * np.pi * dt_sec / self.SIDEREAL_DAY_SEC
-    
     # -------------------------------------------------------------------------
     # Detection probability and thinning
     # -------------------------------------------------------------------------
@@ -276,13 +316,13 @@ class ExposureModel:
 
         The exposure per unit solid angle and unit time is::
 
-            dE/(dOmega dt) = P(E, theta, phi, t, ...)
+            dℰ/(dOmega dt) = P(E, theta, phi, t, ...)
                              * H(theta_max - theta(t))
                              * cos(theta(t)) * A(t)          [km²]
 
         Every factor is bounded, so::
 
-            max{dE/(dOmega dt)} = A_max      (P = H = cos theta = 1,
+            max{dℰ/(dOmega dt)} = A_max      (P = H = cos theta = 1,
                                               A = A_max)
 
         and this method returns the ratio of the two::
@@ -320,10 +360,10 @@ class ExposureModel:
         """
         t_arr, scalar_input = self._as_time_array(t)
         self._check_in_interval(t_arr)
-        ra_deg, dec_deg = self._validate_centre(centre)
+        ra_deg, dec_deg = self._centre_in_epoch(centre)
 
         A, B = _m.geometric_coefficients(self._lat_rad, math.radians(dec_deg))
-        h = self._continuous_hour_angle(t_arr, ra_deg)
+        h = self._hour_angle((t_arr - self.t0).to_value("sec"), ra_deg)
         p = _m.acceptance(h, A, B, self._cos_theta_max)
 
         if efficiency is not None:
@@ -458,20 +498,20 @@ class ExposureModel:
         The exposure per solid angle towards ``centre`` accumulated from
         ``t0`` to ``t`` is::
 
-            dE/dOmega(t) = ∫_{t0}^{t} P(E, theta, phi, t', ...)
+            dℰ/dOmega(t) = ∫_{t0}^{t} P(E, theta, phi, t', ...)
                                       * H(theta_max - theta(t'))
                                       * cos(theta(t')) * A(t') dt'   [km² yr]
 
         evaluated with ``P = 1`` by :meth:`_directional_exposure`.  Every
         factor is bounded, so::
 
-            max{dE/dOmega} = A_max * T_obs      (P = H = cos theta = 1,
+            max{dℰ/dOmega} = A_max * T_obs      (P = H = cos theta = 1,
                                                  A = A_max over the whole run)
 
         with ``A_max = observatory.max_area`` and ``T_obs = tf - t0``, and
         this method returns the ratio of the two::
 
-            eps_norm(t) = dE/dOmega(t) / (A_max * T_obs)
+            ε(t) = dℰ/dOmega(t) / (A_max * T_obs)
 
         The result is dimensionless and lies in ``[0, 1]``.  The
         normalisation does not depend on the direction, so values at
@@ -493,7 +533,7 @@ class ExposureModel:
         """
         t_arr, scalar_input = self._as_time_array(t)
         self._check_in_interval(t_arr)
-        ra_deg, dec_deg = self._validate_centre(centre)
+        ra_deg, dec_deg = self._centre_in_epoch(centre)
 
         out = self._directional_exposure(t_arr, ra_deg, dec_deg) / (
             self.observatory.max_area * self._t_obs_yr
@@ -504,10 +544,10 @@ class ExposureModel:
         self, t: Time, ra_deg: float, dec_deg: float,
     ) -> np.ndarray:
         """
-        Exposure per solid angle towards ``(ra_deg, dec_deg)`` accumulated
-        from ``t0`` to each ``t``, in km² yr::
+        Exposure per solid angle towards ``(ra_deg, dec_deg)``, in the
+        epoch frame, accumulated from ``t0`` to each ``t``, in km² yr::
 
-            dE/dOmega(t) = ∫_{t0}^{t} P(E, theta, phi, t', ...)
+            dℰ/dOmega(t) = ∫_{t0}^{t} P(E, theta, phi, t', ...)
                                       * H(theta_max - theta(t'))
                                       * cos(theta(t')) * A(t') dt'
 
@@ -517,14 +557,14 @@ class ExposureModel:
         :func:`~spacetimecorr._exposure_math.area_weighted_integral`.
 
         The integral is carried to ``tf`` in the same pass, and that value,
-        ``dE/dOmega(tf)``, is stored in ``_max_exposure_cache``.
+        ``dℰ/dOmega(tf)``, is stored in ``_max_exposure_cache``.
 
         ``t`` must be a ``Time`` array within ``[t0, tf]``.
         """
         A, B = _m.geometric_coefficients(self._lat_rad, math.radians(dec_deg))
-        h = np.asarray(self._continuous_hour_angle(t, ra_deg), dtype=float)
-        h0 = self._sidereal_t0_rad - math.radians(ra_deg)
-        h_edges = h0 + self._sidereal_rate * self._area_edges_sec
+        h = np.asarray(self._hour_angle((t - self.t0).to_value("sec"), ra_deg), dtype=float)
+        h0 = self._hour_angle(0.0, ra_deg)
+        h_edges = self._hour_angle(self._area_edges_sec, ra_deg)
 
         integral, total = _m.area_weighted_integral(
             h, h0, A, B, self._cos_theta_max, h_edges, self._area_km2,
@@ -538,7 +578,8 @@ class ExposureModel:
 
     def _directional_exposure_tf(self, ra_deg: float, dec_deg: float) -> float:
         """
-        ``dE/dOmega(tf)`` towards ``(ra_deg, dec_deg)``, in km² yr: the
+        ``dℰ/dOmega(tf)`` towards ``(ra_deg, dec_deg)``, in the epoch
+        frame, in km² yr: the
         exposure per solid angle over the whole run, from the cache, or
         computed and stored there on the first call for the direction.
         """
@@ -554,7 +595,7 @@ class ExposureModel:
 
         Being the largest value the normalised exposure reaches for this
         direction, it is what converts an expected number of events into a
-        rate per unit exposure. ``dE/dOmega(tf)`` is cached per
+        rate per unit exposure. ``dℰ/dOmega(tf)`` is cached per
         ``(RA, Dec)``, also when :meth:`norm_cumul_exposure` was called
         first for the same direction, so it is computed once.
 
@@ -569,7 +610,7 @@ class ExposureModel:
             Dimensionless, in ``[0, 1]``. Zero for a direction that never
             enters the acceptance cone.
         """
-        ra_deg, dec_deg = self._validate_centre(centre)
+        ra_deg, dec_deg = self._centre_in_epoch(centre)
         return self._directional_exposure_tf(ra_deg, dec_deg) / (
             self.observatory.max_area * self._t_obs_yr
         )
@@ -579,13 +620,13 @@ class ExposureModel:
         Cumulative directional exposure towards ``window`` accumulated from
         ``t0`` to ``t``, in km² sr yr::
 
-            E(t) = ∫_window dE/dOmega(t) dOmega
+            ε(t) = ∫_window dℰ/dOmega(t) dOmega
 
-        where ``dE/dOmega(t)`` is the exposure per solid angle, in km² yr,
+        where ``dℰ/dOmega(t)`` is the exposure per solid angle, in km² yr,
         defined in :meth:`norm_cumul_exposure`.  Holding it at its value at
         ``window.centre`` gives::
 
-            E(t) = Omega_win * dE/dOmega(t, centre)
+            ε(t) = Omega_win * dℰ/dOmega(t, centre)
 
         with ``Omega_win = window.solid_angle`` in sr.  This holds while the
         zenith angle varies little across the window.
@@ -606,7 +647,7 @@ class ExposureModel:
         """
         t_arr, scalar_input = self._as_time_array(t)
         self._check_in_interval(t_arr)
-        ra_deg, dec_deg = self._validate_centre(window.centre)
+        ra_deg, dec_deg = self._centre_in_epoch(window.centre)
 
         out = window.solid_angle * self._directional_exposure(t_arr, ra_deg, dec_deg)
         return float(out[0]) if scalar_input else out
@@ -618,7 +659,7 @@ class ExposureModel:
         With ``P = 1``, integrating the array area out and swapping the two
         remaining integrals::
 
-            E_sky = ∫_{t0}^{tf} A(t) [ ∫_sky H(theta_max - theta) cos(theta) dOmega ] dt
+            ℰ_sky = ∫_{t0}^{tf} A(t) [ ∫_sky H(theta_max - theta) cos(theta) dOmega ] dt
 
         At fixed time the map from equatorial to local coordinates is a
         rigid rotation, which preserves ``dOmega``, so the inner integral
@@ -630,7 +671,7 @@ class ExposureModel:
 
         The time integral is then that of the area alone::
 
-            E_sky = pi sin²(theta_max) ∫_{t0}^{tf} A(t) dt
+            ℰ_sky = pi sin²(theta_max) ∫_{t0}^{tf} A(t) dt
                   = pi sin²(theta_max) <A> T_obs
 
         with ``<A>`` the time average of the area over the run, in km²
@@ -648,12 +689,12 @@ class ExposureModel:
         Exposure towards ``window`` relative to the whole sky, over the
         full interval ``[t0, tf]``::
 
-            relative = E(window) / E_sky
+            relative = ℰ(window) / ℰ_sky
 
-        with ``E(window)`` from :meth:`cumul_exposure` at ``tf`` and
-        ``E_sky`` from :meth:`total_exposure`::
+        with ``ℰ(window)`` from :meth:`cumul_exposure` at ``tf`` and
+        ``ℰ_sky`` from :meth:`total_exposure`::
 
-            relative = Omega_win * dE/dOmega(tf, centre)
+            relative = Omega_win * dℰ/dOmega(tf, centre)
                        / (pi sin²(theta_max) <A> T_obs)
 
                      = Omega_win ∫ A(t) H(theta_max - theta(t)) cos(theta(t)) dt
@@ -678,7 +719,7 @@ class ExposureModel:
         float
             Dimensionless, in ``[0, 1]``.
         """
-        ra_deg, dec_deg = self._validate_centre(window.centre)
+        ra_deg, dec_deg = self._centre_in_epoch(window.centre)
         return (
             window.solid_angle
             * self._directional_exposure_tf(ra_deg, dec_deg)
@@ -689,20 +730,54 @@ class ExposureModel:
     # Exposure per solid angle and direction thinning
     # -------------------------------------------------------------------------
 
-    def spatial_exposure(self, dec_deg: np.ndarray) -> np.ndarray:
+    def in_fov(self, ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
+        """
+        Whether ICRS directions are inside the field of view, i.e. ever
+        enter the zenith cut.
+
+        A direction reaches its smallest zenith angle, ``|dec - latitude|``,
+        at upper culmination, so it is inside the field of view when::
+
+            |dec - latitude| < theta_max
+
+        with ``dec`` its declination in the epoch frame. These are the
+        directions with positive :meth:`spatial_exposure`.
+
+        Parameters
+        ----------
+        ra_deg, dec_deg : array-like
+            ICRS directions in degrees, same shape.
+
+        Returns
+        -------
+        numpy.ndarray
+            Boolean, shaped like ``dec_deg``.
+        """
+        if np.shape(ra_deg) != np.shape(dec_deg):
+            raise ValueError("ra_deg and dec_deg must have the same shape.")
+        _, dec_e = _frames.rotate(ra_deg, dec_deg, self._to_epoch)
+        return self._in_fov_epoch(dec_e)
+
+    def _in_fov_epoch(self, dec_deg: np.ndarray) -> np.ndarray:
+        """:meth:`in_fov` for declinations in the epoch frame."""
+        dec_deg = np.asarray(dec_deg, dtype=float)
+        return np.abs(dec_deg - self.observatory.latitude) < self.theta_max_deg
+
+    def spatial_exposure(self, ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
         """
         Normalised exposure per solid angle over the whole interval, as a
-        function of declination.
+        function of the declination in the epoch frame.
 
         The exposure per solid angle towards a direction is::
 
-            dE/dOmega = ∫_{t0}^{tf} P(E, theta, phi, t, ...) A(t)
+            dℰ/dOmega = ∫_{t0}^{tf} P(E, theta, phi, t, ...) A(t)
                             H(theta_max - theta(t)) cos(theta(t)) dt
 
-        Its largest possible value, ``max(dE/dOmega) = A_max * T_obs``, is
+        Its largest possible value, ``max(dℰ/dOmega) = A_max * T_obs``, is
         that of a direction held at the zenith for the whole interval.
         Dividing by it, with ``P = 1`` and ``A(t) = A_max``, over whole
-        sidereal days (see ``TODO.md``), leaves a function of declination
+        sidereal days (see ``TODO.md``), and with the direction held at its
+        declination ``dec`` in the epoch frame, leaves a function of ``dec``
         only::
 
             spatial_exposure(dec) = [cos(lat) cos(dec) sin(h_m)
@@ -722,19 +797,25 @@ class ExposureModel:
 
         Parameters
         ----------
-        dec_deg : array-like
-            Declinations in degrees, in ``[-90, 90]``.
+        ra_deg, dec_deg : array-like
+            ICRS directions in degrees, same shape; Dec in ``[-90, 90]``.
 
         Returns
         -------
         numpy.ndarray
             Dimensionless values in ``[0, 1]``, shaped like ``dec_deg``.
         """
+        if np.shape(ra_deg) != np.shape(dec_deg):
+            raise ValueError("ra_deg and dec_deg must have the same shape.")
         dec_deg = np.asarray(dec_deg, dtype=float)
         if np.any(np.abs(dec_deg) > 90.0):
             raise ValueError("Dec must be in [-90, 90].")
+        _, dec_e = _frames.rotate(ra_deg, dec_deg, self._to_epoch)
+        return self._spatial_exposure_epoch(dec_e)
 
-        dec = np.deg2rad(dec_deg)
+    def _spatial_exposure_epoch(self, dec_deg: np.ndarray) -> np.ndarray:
+        """:meth:`spatial_exposure` for declinations in the epoch frame."""
+        dec = np.deg2rad(np.asarray(dec_deg, dtype=float))
         a = math.sin(self._lat_rad) * np.sin(dec)
         b = math.cos(self._lat_rad) * np.cos(dec)
         c = self._cos_theta_max
@@ -756,7 +837,7 @@ class ExposureModel:
         Apply exposure thinning to candidate directions.
 
         Each candidate is kept with probability
-        ``spatial_exposure(dec) / max_sky spatial_exposure``: a uniform
+        ``spatial_exposure(ra, dec) / max_sky spatial_exposure``: a uniform
         ``u`` is drawn from ``self.rng`` and the direction survives when
         ``u`` is below that ratio. Applied to isotropic candidates, the
         survivors are distributed on the sky as the exposure per solid
@@ -765,19 +846,21 @@ class ExposureModel:
         Parameters
         ----------
         ra, dec : array-like
-            Candidate directions in degrees, same shape.
+            Candidate ICRS directions in degrees, same shape.
 
         Returns
         -------
         ra, dec : numpy.ndarray
-            The accepted directions, in degrees.
+            The accepted ICRS directions, in degrees: the inputs themselves,
+            unrotated.
         """
         ra = np.asarray(ra, dtype=float)
         dec = np.asarray(dec, dtype=float)
         if ra.shape != dec.shape:
             raise ValueError("ra and dec must have the same shape.")
 
-        p = self.spatial_exposure(dec) / self._max_spatial_exposure
+        _, dec_e = _frames.rotate(ra, dec, self._to_epoch)
+        p = self._spatial_exposure_epoch(dec_e) / self._max_spatial_exposure
         mask = self.rng.random(size=p.shape) < p
         return ra[mask], dec[mask]
 

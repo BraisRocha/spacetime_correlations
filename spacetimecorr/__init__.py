@@ -7,18 +7,24 @@ ultra-high-energy cosmic-ray (UHECR) arrival directions.
 
 The package exposes:
 
-- ``Observatory`` / ``SkyWindow`` / ``ExposureModel``
-    Geometry and exposure primitives.
+- ``Observatory`` / ``ExposureModel``
+    The observatory and its exposure.
+- ``SkyWindow`` / ``HealpixWindow`` / ``SkyGrid`` / ``HealpixGrid``
+    Sky windows (caps and HEALPix pixels) and grids of them.
 - ``EventSample`` / ``Flare``
     Event-level data containers and flare generators.
 - ``RNGManager``
     Reproducible, named random-number streams.
-- ``lambda_*`` / ``lambda_estimator`` / ``empirical_p_values``
-    Anisotropy estimators and their distributions.
+- ``lambda_*`` / ``lambda_estimator`` / ``empirical_pvalue``
+    The Lambda statistic, its null distribution, and empirical p-values.
 - ``fisher_*``
     Fisher's method for combining independent p-values.
-- ``poisson_mid_p_sigma`` / ``pvalue_to_sigma`` / ``sigma_to_pvalue``
+- ``poisson_mid_sigma`` / ``pvalue_to_sigma`` / ``sigma_to_pvalue``
     Significance conversion utilities.
+
+Input and output (reading the active area and mock samples, run
+directories, metadata, loggers) are in the ``spacetimecorr.io``
+subpackage, imported separately.
 
 Recommended usage
 -----------------
@@ -33,36 +39,25 @@ from .exposure import ExposureModel
 from .event_sample import EventSample
 from .flare import Flare
 from .statistics import (
-    lambda_conditional_pdf,
-    lambda_conditional_cdf,
-    lambda_conditional_sf,
-    lambda_conditional_logsf,
-    lambda_conditional_sigma,
-    lambda_conditional_pvalue,
-    lambda_conditional_pvalue_and_sigma,
-    lambda_conditional_rvs,
-    lambda_marginal_pdf,
-    lambda_marginal_sf,
-    lambda_marginal_logsf,
-    lambda_marginal_sigma,
-    lambda_marginal_pvalue,
-    lambda_marginal_pvalue_and_sigma,
-    lambda_marginal_isigma,
-    lambda_marginal_rvs,
+    lambda_pdf,
+    lambda_cdf,
+    lambda_sf,
+    lambda_logsf,
+    lambda_sigma,
+    lambda_rvs,
     lambda_estimator,
-    lambda_estimator_suppressed_cdf,
+    lambda_estimator_bounded,
     fisher_statistic,
     fisher_logsf,
     fisher_sf,
     fisher_sigma,
     fisher_equal_pvalue,
     fisher_equal_sigma,
-    empirical_p_values,
-    plot_lambda_joint_heatmap,
+    empirical_pvalue,
     pvalue_to_sigma,
     sigma_to_pvalue,
-    poisson_mid_p_value,
-    poisson_mid_p_sigma,
+    poisson_mid_pvalue,
+    poisson_mid_sigma,
 )
 from .rng import RNGManager
 
@@ -76,34 +71,23 @@ __all__ = [
     "EventSample",
     "Flare",
     "RNGManager",
-    "lambda_conditional_pdf",
-    "lambda_conditional_cdf",
-    "lambda_conditional_sf",
-    "lambda_conditional_logsf",
-    "lambda_conditional_sigma",
-    "lambda_conditional_pvalue",
-    "lambda_conditional_pvalue_and_sigma",
-    "lambda_conditional_rvs",
-    "lambda_marginal_pdf",
-    "lambda_marginal_sf",
-    "lambda_marginal_logsf",
-    "lambda_marginal_sigma",
-    "lambda_marginal_pvalue",
-    "lambda_marginal_pvalue_and_sigma",
-    "lambda_marginal_rvs",
+    "lambda_pdf",
+    "lambda_cdf",
+    "lambda_sf",
+    "lambda_logsf",
+    "lambda_sigma",
+    "lambda_rvs",
     "lambda_estimator",
-    "lambda_estimator_suppressed_cdf",
+    "lambda_estimator_bounded",
     "fisher_statistic",
     "fisher_logsf",
     "fisher_sf",
     "fisher_sigma",
     "fisher_equal_pvalue",
     "fisher_equal_sigma",
-    "empirical_p_values",
-    "plot_lambda_joint_heatmap",
+    "empirical_pvalue",
     "pvalue_to_sigma",
     "sigma_to_pvalue",
-    "poisson_mid_p_value",
-    "poisson_mid_p_sigma",
-    "lambda_marginal_isigma",
+    "poisson_mid_pvalue",
+    "poisson_mid_sigma",
 ]

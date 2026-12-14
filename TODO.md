@@ -5,17 +5,23 @@ fix right now, but which should be revisited.
 
 ## Physics / modelling
 
-- **FoV-boundary handling needs a package-wide review**
-  Near the edge of the field of view, flare generation (e.g.
-  `Flare.generate` / `Flare.generate_in_window`, which sample a Gaussian
-  cluster around the centre) can place events *outside* the FoV — a flare
-  centred close to the visible-sky boundary may scatter events into
-  directions the observatory never sees. This is not currently guarded.
-  More broadly, the whole package needs a careful pass to understand and
-  make consistent how the FoV boundaries are handled (event generation,
-  acceptance/exposure evaluation, window containment, and any implicit
-  visible-declination assumptions). Decide on the intended behaviour at the
-  edge and enforce it uniformly.
+- **Flare events near the FoV edge are thinned at the wrong direction**
+  The FoV is defined once, `ExposureModel.in_fov`, and only windows
+  entirely inside it are analysed (`window.in_fov`, `grid.restrict_to_fov`).
+  What is left is flare generation. `Flare._accumulate_events` thins each
+  event with the detection probability of the reference direction (window
+  or flare centre) at the event's time, not of the event's own direction.
+  It keeps events the array cannot see, drops some it can, and misses the
+  `cos(theta)` weighting. The physicist's check (sigma = 1 deg, cap 1.05
+  deg, long flare): 0.4-1.5 % of flare events misplaced in the interior,
+  4-8 % in the outermost rings inside the FoV, 17 % at dec 24; `generate()`
+  without a window puts 6-20 % of events at never-visible declinations for
+  centres within ~1.5 deg of the edge. Fix: thin each event at its own
+  direction and time (changes results). Also decide how
+  `_draw_flare_start` draws the start: it checks the centre's visibility
+  only at the two endpoints, which skews short flares; uniform start or
+  exposure-weighted (fixed number of detected events vs fixed flux) is a
+  physics choice.
 
 - **Declination-only exposure ignores the leftover partial sidereal day**
   The closed form for the exposure per solid angle over the run assumes
@@ -26,57 +32,6 @@ fix right now, but which should be revisited.
   declination-only form used for whole-sky sampling drops it. The size is
   at most `1 sidereal day / T_obs`: ~3e-4 for 10 yr, but ~3% for the 1-month
   run in `sampling_diagnostic.py`. Revisit if short runs matter.
-
-- **Marginal Lambda p-value and windows with fewer than 2 events**
-  Lambda needs `n >= 2`. The marginal functions in `statistics.py` do not
-  agree on what happens below that:
-  - `lambda_marginal_pdf` and `lambda_marginal_sf` put windows with
-    `n < 2` at a point mass `Lambda = 0`, of probability
-    `P(N < 2) = exp(-mu) (1 + mu)` (written in the `pdf` Notes). The `sf`
-    sum starts at `n = 2` and is not renormalised, so it returns
-    `P(Lambda >= x and N >= 2)` and tends to `P(N >= 2)`, not 1, as
-    `x -> 0`.
-  - `lambda_marginal_rvs` discards draws with `N < 2`, so it samples Lambda
-    *conditional* on `N >= 2`.
-
-  They differ by the factor `P(N >= 2)`. At the median of `rvs`, `sf`
-  gives 0.132 / 0.401 / 0.498 for `mu` = 1 / 3 / 8, instead of 0.5.
-
-  Which one is right depends on what is done with windows where `n < 2`:
-  - kept, with `Lambda = 0` and p-value 1: `sf` is right and `rvs` is not;
-  - dropped (the blind-search plan): the null is conditional, so the
-    p-value should be `sf / P(N >= 2)`. The current `sf` gives p-values
-    too small by `P(N >= 2)` (0.80 at `mu = 3`), overstating significance.
-
-  Negligible for `mu >~ 10`. It matters in low-exposure windows near the
-  FoV edge (`mu ~ 3` in the last HEALPix ring, nside 32, `n_total = 5e5`).
-  A possible fix for the dropped case is to subtract `log P(N >= 2)` in
-  `lambda_marginal_logsf`. Check which scripts ran at small `mu` before
-  changing it: `lambda_marginal_sf` is used by `run_null`,
-  `run_compare_bg_signal`, `run_targeted_search` and the plotting scripts.
-
-- **HEALPix windows at the FoV edge: exposure at the pixel centre**
-  `HealpixWindow.expected_n_in_window` takes the exposure towards the
-  pixel as `Omega_pix * eps(centre)`. Near the FoV edge
-  (`dec_max = lat + theta_max = 24.85 deg` at Auger) `spatial_exposure`
-  drops steeply to 0, and the centre value stops being the pixel average.
-  Ratio of centre value to pixel average at nside 32: 1.004 at dec 22.0,
-  1.016 at 23.3, and 1.06 at 24.6 (the last ring whose centre is inside
-  the FoV). The expected count is therefore too high, which is
-  conservative. On the last ring `mu ~ 3` for `n_total = 5e5`, so the
-  bias is ~0.2 events against a Poisson spread of ~1.7. Kept as is for
-  now. `run_blind_search_null.py` skips the pixels that straddle the FoV
-  edge, i.e. that worst ring; the outermost ring it tests is off by ~1.6%.
-
-  If it needs fixing: `spatial_exposure` depends on declination only, so
-  average it over the sub-pixels of the window at a finer nside. In NEST
-  ordering, the children of pixel `p` at `nside * 2^k` are
-  `p * 4^k ... (p + 1) * 4^k - 1`. That matches how `EventSample.full_sky`
-  draws the events.
-
-  Pixels whose centre lies outside the FoV are dropped. The ring just past
-  the edge has a mean `spatial_exposure` of ~1e-4, against ~0.3 in the
-  bulk, so the events lost there are negligible.
 
 - **Whole-sky direction sampling ignores A(t)**
   `EventSample.full_sky` thins isotropic candidate directions with
@@ -152,16 +107,16 @@ fix right now, but which should be revisited.
 
 - **H0 MC: the `mu` passed to the suppressed Lambda is not the skies' true
   expected count** (physicist review, 2026-11-25)
-  `lambda_estimator_suppressed_cdf` is exact only if the events of a pixel
+  `lambda_estimator_bounded` is exact only if the events of a pixel
   are a Poisson process of mean `mu`, uniform in exposure on `[0, eps_max]`.
-  In the H0 MC (`h0_pipeline.py:250`, `:258-262`), `mu` comes from the
-  analytic model at the pixel centre, while the skies take their zenith
-  angles from the sample (`isotropic_scrambling.py:126-133`). Two
+  In the H0 MC (`h0_pipeline.py`), `mu` comes from the analytic model at
+  the pixel centre, while the skies take their zenith angles from the
+  sample (`isotropic_scrambling.py`). Two
   mismatches:
   - the sample's zenith distribution differs from the model's (e.g.
     +7.7 ± 1.6% events at theta 58-59 deg, about -2% at 50-56 deg);
-  - the exposure at the pixel centre differs from the pixel average by up
-    to ~2% near the FoV edge (see the HEALPix item above).
+  - the exposure at the pixel centre exceeds the pixel average near the
+    FoV edge, by 1.6% on the outermost ring (ring 45, dec 23.3 deg).
 
   Measured on run `20261111_004947`: per ring, `<n>/<mu> - 1` reaches +4.9%
   (ring 45) and -1.3% (ring 127), and the MC mean of Lambda departs from the
@@ -172,15 +127,22 @@ fix right now, but which should be revisited.
   idealised model? If kept, the "exact" properties of the suppressed Lambda
   hold only approximately in the MC.
 
-- **Docstring of `lambda_estimator_suppressed_cdf`: say which CDF it is**
+- **Exposure-space background is not bounded to `[0, eps_max]`**
   (physicist review, 2026-11-25)
-  `F(x)` is the CDF of one gap pooled over many windows, not of the gaps
-  inside a window with `n` events (that one is `1 - (1 - x/mu)^(n-1)`). The
-  gaps in one window are not independent either, so Lambda given `n` is not
-  Gamma(n - 1), and the `lambda_marginal_*` formulas don't apply to it (ideal
-  MC at `mu = 50`: standard deviation 12.7, against ~7 for Gamma(49)). One
-  sentence in the docstring would prevent attaching Gamma p-values to this
-  Lambda.
+  `ExposureModel.sample_iso_cumul_exposure` (via
+  `EventSample.assign_cumul_exposure`) draws the background of a window as
+  a chain of exponential gaps from `eps = 0`, so it ends near
+  `(n - 1) eps_max / mu`, scattering by ~`1/sqrt(mu)`, and the first event
+  always sits at 0. Flare events keep their true exposures in
+  `[0, eps_max]`, so a late flare can fall beyond the end of the
+  background (more so with `no_overdensity`). Not checked numerically.
+  Affects only the older MC scripts (`run_null`, `run_targeted_search`,
+  `run_scan_*`, `run_grid_p50`, `run_compare_bg_signal`,
+  `run_blind_search_null`); the H0 MC and the mock blind search compute
+  every event's exposure from its time. Being addressed by those other
+  methods. If the older scripts are revived: draw the background as `n`
+  sorted uniforms on `[0, eps_max]` (changes results; tied to the choice
+  of the Lambda null).
 
 ## Ideas for the future
 
@@ -206,6 +168,14 @@ fix right now, but which should be revisited.
   flavour, so each dataset would have to be split over several jobs (e.g.
   by window range). The gain: the largest distance from a flare to the
   nearest window centre drops from ~0.3 to ~0.15 deg.
+
+- **Python 3.9 support**
+  Some clusters keep Python 3.9. `pyproject.toml` declares `>=3.9` and the
+  package has no 3.10-only syntax left, but it has never been tested on
+  3.9: the last releases for 3.9 are about numpy 2.0, scipy 1.13 and
+  astropy 6.0, and the code may use newer features of them. Before using
+  such a cluster, run the tests in a `python=3.9` conda environment and
+  check the scripts too.
 
 ## Current homework
 
@@ -252,6 +222,13 @@ fix right now, but which should be revisited.
   As the signal fraction increases the significance should grow, but results
   must be penalised for the number of tested intervals: if `T_obs` is divided
   into 10 windows, p-values should be multiplied by 10.
+
+- **Symbols for the cumulative exposures**
+  The docstrings write the exposure as `ℰ` (`dℰ/dOmega`, `ℰ_sky`,
+  `ℰ(window)`), keeping `E` for the energy in `P(E, ...)`. For now `ε(t)`
+  stands for both cumulative exposures: `norm_cumul_exposure`
+  (dimensionless, in [0, 1]) and `cumul_exposure` (km² sr yr). Decide
+  which symbol each one should have.
 
 
 
@@ -309,7 +286,7 @@ agreed yet.
 
 - `EventSample.in_window` (event_sample.py:255): `ValueError` if the
   Poisson draw gives `n_sample == 0`. `n_sample == 1` passes through.
-- `lambda_estimator` (statistics.py:354-387): `RuntimeError` if exposure is
+- `lambda_estimator` (statistics.py): `RuntimeError` if exposure is
   not set; `ValueError` for `n_sample < 2`, for non-finite exposures
   (forgotten `assign_cumul_exposure`), and for duplicate exposures
   (quantisation bug, see previous section).

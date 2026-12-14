@@ -9,7 +9,7 @@ directional exposure; a `SkyWindow` selects a region of the sky; an
 `EventSample` is drawn directly inside that window with the right
 exposure weighting; and a `Flare` can be optionally overlaid on top of
 the background to study localised signals. The Lambda anisotropy
-estimator and its conditional / marginal distributions live in
+estimator and its distribution given n live in
 `spacetimecorr.statistics` and are evaluated on an `EventSample`.
 
 Reproducibility is enforced through `RNGManager`, which provides

@@ -16,7 +16,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 
-from spacetimecorr.statistics import lambda_marginal_isigma
+# from spacetimecorr.statistics import lambda_marginal_isigma  # removed; see the thresholds below
 
 
 # ----------------------------------------------------------------------
@@ -237,16 +237,18 @@ def main(run_dirs: list[str | Path], output_dir: str | Path) -> None:
 
     axes[0].set_ylabel("Prob. density")
 
-    lam_3sigma = lambda_marginal_isigma(3, expected_n)
-    lam_5sigma = lambda_marginal_isigma(5, expected_n)
-    for ax in axes:
-        ax.axvline(lam_3sigma, color="0.3", linewidth=0.8, linestyle=":")
-        ax.axvline(lam_5sigma, color="0.3", linewidth=0.8, linestyle="-.")
-        trans = mpl.transforms.blended_transform_factory(ax.transData, ax.transAxes)
-        ax.text(lam_3sigma * 0.99, 0.95, r"$3\sigma$", transform=trans,
-                va="top", ha="right", color="0.3")
-        ax.text(lam_5sigma * 0.99, 0.95, r"$5\sigma$", transform=trans,
-                va="top", ha="right", color="0.3")
+    # 3-sigma / 5-sigma threshold lines: disabled. They came from the removed
+    # marginal null, which needs no n; Gamma(n - 1, 1) needs one. To revisit.
+    # lam_3sigma = lambda_marginal_isigma(3, expected_n)
+    # lam_5sigma = lambda_marginal_isigma(5, expected_n)
+    # for ax in axes:
+    #     ax.axvline(lam_3sigma, color="0.3", linewidth=0.8, linestyle=":")
+    #     ax.axvline(lam_5sigma, color="0.3", linewidth=0.8, linestyle="-.")
+    #     trans = mpl.transforms.blended_transform_factory(ax.transData, ax.transAxes)
+    #     ax.text(lam_3sigma * 0.99, 0.95, r"$3\sigma$", transform=trans,
+    #             va="top", ha="right", color="0.3")
+    #     ax.text(lam_5sigma * 0.99, 0.95, r"$5\sigma$", transform=trans,
+    #             va="top", ha="right", color="0.3")
 
     # Discrete colorbar over the intensity grid (displayed in percent).
     # Ticks are centred in their bin: bounds straddle each intensity by

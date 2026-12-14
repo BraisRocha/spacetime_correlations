@@ -66,13 +66,12 @@ def main(results_dir: str | Path) -> None:
     # ------------------------------------------------------------------
     # Lambda estimator plot
     # ------------------------------------------------------------------
-    stc.plot_lambda_joint_heatmap(int(expected_n), results_dir)
-
-    # Quantiles of the distribution
-    quantiles = [0.1, 0.5]
-    q_flare = np.quantile(lambda_flare, quantiles)
-    qp_flare = stc.lambda_marginal_sf(q_flare, expected_n)
-    qsigma_flare = stc.pvalue_to_sigma(qp_flare)
+    # Disabled: the significance of a Lambda quantile came from the removed
+    # marginal null, which needs no n. Gamma(n - 1, 1) needs one; to revisit.
+    # quantiles = [0.1, 0.5]
+    # q_flare = np.quantile(lambda_flare, quantiles)
+    # qp_flare = stc.lambda_marginal_sf(q_flare, expected_n)
+    # qsigma_flare = stc.pvalue_to_sigma(qp_flare)
 
     fig, ax = plt.subplots(figsize=(8, 5))
 
@@ -87,19 +86,19 @@ def main(results_dir: str | Path) -> None:
 
     flare_color = flare_patches[0].get_edgecolor()
 
-    # Add vertical lines and annotations
-    for q, si, qlvl in zip(q_flare, qsigma_flare, quantiles):
-        ax.axvline(q, linestyle="--", linewidth=1.5, color=flare_color)
-
-        ax.text(
-            q,
-            ax.get_ylim()[1] * 0.6,
-            fr"$q_{{{int(qlvl*100)}}}$" + "\n" + fr"$\sigma={si:.2f}$",
-            rotation=90,
-            va="center",
-            ha="right",
-            color="black"
-        )
+    # Quantile lines with their significance: disabled, see above.
+    # for q, si, qlvl in zip(q_flare, qsigma_flare, quantiles):
+    #     ax.axvline(q, linestyle="--", linewidth=1.5, color=flare_color)
+    #
+    #     ax.text(
+    #         q,
+    #         ax.get_ylim()[1] * 0.6,
+    #         fr"$q_{{{int(qlvl*100)}}}$" + "\n" + fr"$\sigma={si:.2f}$",
+    #         rotation=90,
+    #         va="center",
+    #         ha="right",
+    #         color="black"
+    #     )
 
 
     ax.set_xlabel(r"$\Lambda$", fontsize=13)
@@ -179,8 +178,8 @@ def main(results_dir: str | Path) -> None:
     # p-value plot
     # ------------------------------------------------------------------
 
-    pvalues_nbkg = stc.poisson_mid_p_value(n_sample_bkg, expected_n)
-    pvalues_nflare = stc.poisson_mid_p_value(n_sample_flare, expected_n)
+    pvalues_nbkg = stc.poisson_mid_pvalue(n_sample_bkg, expected_n)
+    pvalues_nflare = stc.poisson_mid_pvalue(n_sample_flare, expected_n)
 
     # Shared constant-width binning over [0, 1] for both methods so the
     # density and ratio plots are comparable on the same support.

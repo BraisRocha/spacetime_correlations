@@ -40,9 +40,16 @@ def test_longitude_out_of_range_raises(bad_lon):
         Observatory(latitude=0.0, longitude=bad_lon, altitude=0.0, area=3000.0)
 
 
-def test_negative_altitude_raises():
+def test_negative_altitude_allowed():
+    # Below sea level.
+    obs = Observatory(latitude=0.0, longitude=0.0, altitude=-400.0, area=3000.0)
+    assert obs.altitude == -400.0
+
+
+@pytest.mark.parametrize("bad_alt", [np.nan, np.inf])
+def test_non_finite_altitude_raises(bad_alt):
     with pytest.raises(ValueError):
-        Observatory(latitude=0.0, longitude=0.0, altitude=-1.0, area=3000.0)
+        Observatory(latitude=0.0, longitude=0.0, altitude=bad_alt, area=3000.0)
 
 
 @pytest.mark.parametrize("bad_lat", [True, "0", None, np.array([0.0])])
@@ -99,8 +106,15 @@ def test_area_steps_max_area():
         ([0.0, 120.0, 60.0], [1.0, 1.0, 1.0]),     # start times out of order
         ([0.0, 60.0], [1.0, -1.0]),                # negative area
         ([0.0, 60.0], [0.0, 0.0]),                 # area zero throughout
+        ([0.0, 60.0, 120.0], [1.0, np.nan, 1.0]),  # NaN area
     ],
 )
 def test_invalid_area_steps_raise(offsets, values):
     with pytest.raises(ValueError):
         Observatory(latitude=0.0, longitude=0.0, altitude=0.0, area=_steps(offsets, values))
+
+
+@pytest.mark.parametrize("bad_area", [np.nan, np.inf])
+def test_non_finite_constant_area_raises(bad_area):
+    with pytest.raises(ValueError):
+        Observatory(latitude=0.0, longitude=0.0, altitude=0.0, area=bad_area)

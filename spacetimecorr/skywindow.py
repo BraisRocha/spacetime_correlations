@@ -15,16 +15,22 @@ provides:
 
 No exposure or event-generation state is held here — those live on
 :class:`~spacetimecorr.exposure.ExposureModel` and
-:class:`~spacetimecorr.event_sample.EventSample` respectively. The
-window is treated as small enough that the exposure at its centre is a
-good proxy for the exposure across the cap.
+:class:`~spacetimecorr.event_sample.EventSample` respectively.
 
 :class:`HealpixWindow` is the same kind of window built from one HEALPix
 pixel instead of a cap. It offers the interface the exposure code reads
 from a window (``centre``, ``solid_angle``, ``contains``,
 ``expected_n_in_window``), so either can be passed wherever a window is
-expected. :class:`HealpixGrid` holds all the pixels at one resolution
-whose centre lies inside the field of view.
+expected. :class:`HealpixGrid` holds pixels at one resolution;
+:meth:`HealpixGrid.restrict_to_fov` keeps those that lie entirely inside
+the field of view, as :meth:`SkyGrid.restrict_to_fov` does for caps.
+
+Directions are given and returned in ICRS. The HEALPix pixels are laid
+out in the epoch frame of the exposure model they are built with (see
+:mod:`spacetimecorr.exposure`). The pixels of a ring then share the same
+declination in that frame, and so nearly the same exposure. What is left
+is a small modulation in right ascension, from changes of the active area
+during the run, and the drift of precession within the run.
 
 This module also defines :class:`SkyGrid`, a container for ``N`` such
 windows stored struct-of-arrays (``centres`` of shape ``(N, 2)`` and
@@ -38,10 +44,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Iterator
 
-from .event_sample import EventSample
-
 import numpy as np
 from dataclasses import dataclass, field
+
+from . import _frames
 
 if TYPE_CHECKING:
     from .exposure import ExposureModel
@@ -70,7 +76,7 @@ class SkyWindow:
     Parameters
     ----------
     centre : array-like of shape (2,)
-        [RA_deg, Dec_deg] in degrees.
+        [RA_deg, Dec_deg] in degrees, ICRS.
         RA must be in [0, 360), Dec in [-90, 90].
     radius : float
         Angular radius in degrees, in (0, 180].
@@ -78,9 +84,7 @@ class SkyWindow:
     Notes
     -----
     This class is *geometry-only*. It provides selection masks, spherical-cap
-    sky fraction, and uniform sampling within the cap.  Expected-count
-    computations are available as a convenience method but are only meaningful
-    under the stated exposure assumptions.
+    sky fraction, and uniform sampling within the cap.
     """
 
     centre: np.ndarray  # shape (2,) -> [RA_deg, Dec_deg]
@@ -157,6 +161,31 @@ class SkyWindow:
             Omega = 4 pi * sky_fraction = 2 pi (1 - cos radius)
         """
         return 4.0 * np.pi * self._sky_fraction
+
+    @property
+    def dec_range(self) -> tuple[float, float]:
+        """
+        Lowest and highest declination of the cap, in degrees::
+
+            dec_c - radius, dec_c + radius
+
+        clipped to ``[-90, 90]``. Both are reached on the meridian through
+        the centre.
+        """
+        dec_c = float(self.centre[1])
+        return max(dec_c - self.radius, -90.0), min(dec_c + self.radius, 90.0)
+
+    def in_fov(self, exposure_model: "ExposureModel") -> bool:
+        """
+        Whether the cap lies entirely inside the field of view: with its
+        centre rotated to the epoch frame of ``exposure_model``, its
+        declination range lies inside the declination band of the field
+        of view.
+        """
+        _, dec_e = _frames.rotate(self.centre[0], self.centre[1], exposure_model._to_epoch)
+        lo = max(float(dec_e) - self.radius, -90.0)
+        hi = min(float(dec_e) + self.radius, 90.0)
+        return bool(np.all(exposure_model._in_fov_epoch(np.array([lo, hi]))))
 
     # -------------------------------------------------------------------------
     # Geometric selection
@@ -322,13 +351,14 @@ class SkyWindow:
         When an :class:`ExposureModel` is supplied, the count follows the
         share of the observatory's exposure that falls on this window::
 
-            expected_n = n_events * E(window) / E_sky
+            expected_n = n_events * ℰ(window) / ℰ_sky
 
         i.e. :meth:`ExposureModel.relative_window_exposure`, so windows at
         well-exposed declinations get more events and poorly-exposed ones
-        fewer.  Both exposures run over the full interval ``[t0, tf]``, and
-        because ``∫_sky eps_norm dOmega`` is analytic the per-window counts
-        sum to ``n_events`` exactly over a full-sky tiling.
+        fewer.  Both exposures run over the full interval ``[t0, tf]``.
+        ``ℰ(window)`` is evaluated at the window centre (see
+        :meth:`ExposureModel.cumul_exposure`), so over a full-sky tiling the
+        counts sum to ``n_events`` only approximately.
 
         If no exposure model is provided, all directions are weighted
         equally and the formula reduces to::
@@ -366,19 +396,28 @@ class HealpixWindow:
         angle, ``4 pi / (12 nside^2)`` sr.
     ipix : int
         Pixel index in RING ordering, in ``[0, 12 nside^2)``.
+    exposure_model : ExposureModel
+        The pixel is laid out in its epoch frame.
 
-    Notes
-    -----
-    As for a :class:`SkyWindow`, the exposure towards the pixel is
-    evaluated at its centre: the pixel enters only through ``centre`` and
-    ``solid_angle``.
+    Attributes
+    ----------
+    epoch_year : float
+        Epoch of the frame the pixel is laid out in (see
+        :mod:`spacetimecorr.exposure`). Windows are equal when ``nside``,
+        ``ipix`` and ``epoch_year`` are.
+    centre : np.ndarray
+        ``[RA_deg, Dec_deg]`` of the pixel centre, ICRS.
+    solid_angle : float
+        Solid angle of the pixel, in sr.
     """
 
     nside: int
     ipix: int
+    exposure_model: "ExposureModel" = field(repr=False, compare=False)
 
-    # Set in __post_init__ from (nside, ipix)
-    centre: np.ndarray = field(init=False, compare=False)            # [RA_deg, Dec_deg]
+    # Set in __post_init__
+    epoch_year: float = field(init=False)
+    centre: np.ndarray = field(init=False, compare=False)              # [RA_deg, Dec_deg], ICRS
     solid_angle: float = field(init=False, repr=False, compare=False)  # sr
 
     def __post_init__(self) -> None:
@@ -392,15 +431,38 @@ class HealpixWindow:
         if not (0 <= ipix < npix):
             raise ValueError(f"ipix must be in [0, {npix}) for nside={nside}; got {self.ipix}.")
 
-        ra, dec = hp.pix2ang(nside, ipix, lonlat=True)
+        ra_e, dec_e = hp.pix2ang(nside, ipix, lonlat=True)
+        ra, dec = _frames.rotate(ra_e, dec_e, self.exposure_model._to_epoch.T)
 
         object.__setattr__(self, "nside", nside)
         object.__setattr__(self, "ipix", ipix)
+        object.__setattr__(self, "epoch_year", self.exposure_model.epoch_year)
         object.__setattr__(self, "centre", np.array([float(ra), float(dec)]))
         object.__setattr__(self, "solid_angle", float(hp.nside2pixarea(nside)))
 
+    @property
+    def _dec_range_e(self) -> tuple[float, float]:
+        """
+        Lowest and highest declination of the pixel in the epoch frame, in
+        degrees: those of its bottom and top corners, which are always its
+        extremes.
+        """
+        z = _healpy().boundaries(self.nside, self.ipix, step=1)[2]  # corners N, W, S, E
+        dec = np.degrees(np.arcsin(np.clip(z, -1.0, 1.0)))
+        return float(dec[2]), float(dec[0])
+
+    def in_fov(self) -> bool:
+        """
+        Whether the pixel lies entirely inside the field of view of its
+        exposure model: its declination range in the epoch frame lies
+        inside the declination band of the field of view.
+        """
+        dec_range = np.array(self._dec_range_e)
+        return bool(np.all(self.exposure_model._in_fov_epoch(dec_range)))
+
     def contains(self, ra: np.ndarray, dec: np.ndarray) -> np.ndarray:
-        """Return a boolean mask, True for coordinates (deg) inside this pixel."""
+        """Return a boolean mask, True for coordinates (deg, ICRS) inside
+        this pixel."""
         ra = np.asarray(ra, dtype=float)
         dec = np.asarray(dec, dtype=float)
 
@@ -409,7 +471,8 @@ class HealpixWindow:
                 f"ra and dec must have the same shape, got {ra.shape} vs {dec.shape}."
             )
 
-        return _healpy().ang2pix(self.nside, ra, dec, lonlat=True) == self.ipix
+        ra_e, dec_e = _frames.rotate(ra, dec, self.exposure_model._to_epoch)
+        return _healpy().ang2pix(self.nside, ra_e, dec_e, lonlat=True) == self.ipix
 
     def expected_n_in_window(
         self,
@@ -421,14 +484,20 @@ class HealpixWindow:
 
         Same as :meth:`SkyWindow.expected_n_in_window`::
 
-            expected_n = n_events * E(pixel) / E_sky
+            expected_n = n_events * ℰ(pixel) / ℰ_sky
 
-        with ``E(pixel)`` from the exposure at the pixel centre, or
+        with ``ℰ(pixel)`` from the exposure at the pixel centre, or
         ``n_events * solid_angle / 4 pi`` if no exposure model is given.
+        ``exposure_model`` must have the epoch of the pixel's own model.
         """
         if exposure_model is None:
             return float(n_events) * self.solid_angle / (4.0 * np.pi)
 
+        if exposure_model.epoch_year != self.epoch_year:
+            raise ValueError(
+                f"The pixel is laid out in the frame of epoch {self.epoch_year}, "
+                f"the exposure model works in that of {exposure_model.epoch_year}."
+            )
         return float(n_events) * exposure_model.relative_window_exposure(self)
 
 
@@ -438,7 +507,7 @@ class SkyGrid:
     Parameters
     ----------
     centres : array-like of shape (N, 2)
-        One ``[RA_deg, Dec_deg]`` per window. RA in ``[0, 360)``,
+        One ``[RA_deg, Dec_deg]`` per window, ICRS. RA in ``[0, 360)``,
         Dec in ``[-90, 90]``.
     radii : float or array-like of shape (N,)
         Angular radius in degrees, in ``(0, 180]``. A scalar is
@@ -610,6 +679,26 @@ class SkyGrid:
         """
         return (1.0 - np.cos(np.deg2rad(self._radii))) / 2.0
 
+    @property
+    def dec_range(self) -> tuple[np.ndarray, np.ndarray]:
+        """Lowest and highest declination of every cap, in degrees, each of
+        shape ``(N,)``: vectorised :attr:`SkyWindow.dec_range`."""
+        dec_c = self._centres[:, 1]
+        return (
+            np.maximum(dec_c - self._radii, -90.0),
+            np.minimum(dec_c + self._radii, 90.0),
+        )
+
+    def restrict_to_fov(self, exposure_model: "ExposureModel") -> "SkyGrid":
+        """New grid with only the caps that lie entirely inside the field of
+        view: vectorised :meth:`SkyWindow.in_fov`."""
+        _, dec_e = _frames.rotate(
+            self._centres[:, 0], self._centres[:, 1], exposure_model._to_epoch
+        )
+        lo = np.maximum(dec_e - self._radii, -90.0)
+        hi = np.minimum(dec_e + self._radii, 90.0)
+        return self[exposure_model._in_fov_epoch(lo) & exposure_model._in_fov_epoch(hi)]
+
     def expected_n_in_window(
         self,
         n_events: int | float,
@@ -622,8 +711,7 @@ class SkyGrid:
         With no exposure model the result is ``n_events * sky_fraction``;
         with one, each window takes its share of the observatory's total
         exposure (see
-        :meth:`ExposureModel.relative_window_exposure`), so the counts sum
-        to ``n_events`` over a full-sky tiling.
+        :meth:`ExposureModel.relative_window_exposure`).
 
         Notes
         -----
@@ -647,50 +735,60 @@ class SkyGrid:
 
 
 class HealpixGrid:
-    """All HEALPix pixels at resolution ``nside`` whose centre lies inside
-    the field of view.
+    """A collection of HEALPix pixels at resolution ``nside``.
 
     Parameters
     ----------
     exposure_model : ExposureModel
-        Defines the field of view: a pixel is kept when the exposure per
-        solid angle at its centre, :meth:`ExposureModel.spatial_exposure`,
-        is positive, i.e. when its centre ever enters the zenith cut.
+        The pixels are laid out in its epoch frame, so that the pixels of
+        a ring have nearly the same exposure (see the module docstring).
     nside : int, optional
         HEALPix resolution, RING ordering. Defaults to 32: pixels of
         ~3.4 deg², about the area of a cap of radius 1.05 deg.
+    pixels : array-like of int, optional
+        RING indices of the pixels to hold. Defaults to all
+        ``12 nside^2`` pixels.
 
     Notes
     -----
-    Only the indices and centres of the kept pixels are stored;
-    ``grid[i]`` builds the :class:`HealpixWindow` of the ``i``-th one.
-    A pixel whose centre lies outside the FoV is dropped even if part of
-    it lies inside (see ``TODO.md``).
+    Only the indices and centres of the pixels are stored; ``grid[i]``
+    builds the :class:`HealpixWindow` of the ``i``-th one.
 
-    Assigning all events to their pixel at once, instead of filtering
-    the sample once per window::
+    The pixels entirely inside the field of view, with all events
+    assigned to their pixel at once instead of filtering the sample once
+    per window::
 
-        grid = HealpixGrid(exposure_model)
-        pix = grid.pixel_of(sample.ra, sample.dec)
-        for window in grid:
-            subsample = sample.select_subsample(window, mask=pix == window.ipix)
+        grid = HealpixGrid(exposure_model, nside=32).restrict_to_fov()
+        index = grid.index_of(sample.ra, sample.dec)
+        for i, window in enumerate(grid):
+            subsample = sample.select_subsample(window, mask=index == i)
     """
 
-    def __init__(self, exposure_model: "ExposureModel", nside: int = 32):
+    def __init__(
+        self,
+        exposure_model: "ExposureModel",
+        nside: int = 32,
+        pixels: np.ndarray | None = None,
+    ):
         hp = _healpy()
         nside = int(nside)
         if not hp.isnsideok(nside):
             raise ValueError(f"nside={nside} is not a valid HEALPix resolution.")
 
-        ipix = np.arange(hp.nside2npix(nside))
-        ra, dec = hp.pix2ang(nside, ipix, lonlat=True)
-        #in_fov = exposure_model.spatial_exposure(dec) > 0.0
-        lat = exposure_model.observatory.latitude
-        in_fov = np.abs(dec - lat) < exposure_model.theta_max_deg
+        npix = hp.nside2npix(nside)
+        if pixels is None:
+            ipix = np.arange(npix)
+        else:
+            ipix = np.asarray(pixels, dtype=int).reshape(-1)
+            if np.any((ipix < 0) | (ipix >= npix)):
+                raise ValueError(f"pixels must be in [0, {npix}) for nside={nside}.")
+        ra_e, dec_e = hp.pix2ang(nside, ipix, lonlat=True)
+        ra, dec = _frames.rotate(ra_e, dec_e, exposure_model._to_epoch.T)
 
+        self._model = exposure_model
         self._nside = nside
-        self._pixels = ipix[in_fov]
-        self._centres = np.column_stack((ra[in_fov], dec[in_fov]))
+        self._pixels = ipix
+        self._centres = np.column_stack((ra, dec))
 
     # -------------------------------------------------------------------------
     # Container protocol
@@ -701,14 +799,17 @@ class HealpixGrid:
 
     def __getitem__(self, index: int) -> HealpixWindow:
         """The :class:`HealpixWindow` of the ``index``-th kept pixel."""
-        return HealpixWindow(nside=self._nside, ipix=int(self._pixels[index]))
+        return HealpixWindow(self._nside, int(self._pixels[index]), self._model)
 
     def __iter__(self) -> Iterator[HealpixWindow]:
         for i in range(len(self)):
             yield self[i]
 
     def __repr__(self) -> str:
-        return f"HealpixGrid(nside={self._nside}, n_windows={len(self)})"
+        return (
+            f"HealpixGrid(nside={self._nside}, epoch_year={self.epoch_year}, "
+            f"n_windows={len(self)})"
+        )
 
     # -------------------------------------------------------------------------
     # Array accessors
@@ -720,13 +821,19 @@ class HealpixGrid:
         return self._nside
 
     @property
+    def epoch_year(self) -> float:
+        """Epoch of the frame the pixels are laid out in (see
+        :mod:`spacetimecorr.exposure`)."""
+        return self._model.epoch_year
+
+    @property
     def pixels(self) -> np.ndarray:
-        """RING indices of the kept pixels, shape ``(N,)``."""
+        """RING indices of the pixels, shape ``(N,)``."""
         return self._pixels
 
     @property
     def centres(self) -> np.ndarray:
-        """Pixel centres, shape ``(N, 2)`` -> ``[RA_deg, Dec_deg]``."""
+        """Pixel centres, shape ``(N, 2)`` -> ``[RA_deg, Dec_deg]``, ICRS."""
         return self._centres
 
     @property
@@ -734,17 +841,61 @@ class HealpixGrid:
         """Solid angle of every pixel, in sr."""
         return float(_healpy().nside2pixarea(self._nside))
 
+    @property
+    def rings(self) -> np.ndarray:
+        """Ring of every pixel, numbered from 1 at the north pole as in
+        healpy, shape ``(N,)``. The pixels of a ring have nearly the same
+        exposure (see the module docstring)."""
+        # The centres of a ring share their declination in the epoch frame.
+        hp = _healpy()
+        _, dec_all = hp.pix2ang(self._nside, np.arange(hp.nside2npix(self._nside)), lonlat=True)
+        _, dec = hp.pix2ang(self._nside, self._pixels, lonlat=True)
+        dec_rings = np.unique(dec_all)                      # south to north
+        return dec_rings.size - np.searchsorted(dec_rings, dec)
+
+    @property
+    def _dec_range_e(self) -> tuple[np.ndarray, np.ndarray]:
+        """Lowest and highest declination of every pixel in the epoch frame,
+        in degrees, each of shape ``(N,)``: vectorised
+        :attr:`HealpixWindow._dec_range_e`."""
+        z = _healpy().boundaries(self._nside, self._pixels, step=1)[:, 2, :]  # N, W, S, E
+        dec = np.degrees(np.arcsin(np.clip(z, -1.0, 1.0)))
+        return dec[:, 2], dec[:, 0]
+
+    def restrict_to_fov(self) -> "HealpixGrid":
+        """New grid with only the pixels that lie entirely inside the field
+        of view of the exposure model: vectorised
+        :meth:`HealpixWindow.in_fov`."""
+        lo, hi = self._dec_range_e
+        inside = self._model._in_fov_epoch(lo) & self._model._in_fov_epoch(hi)
+        return HealpixGrid(self._model, self._nside, self._pixels[inside])
+
     # -------------------------------------------------------------------------
     # Event assignment and expected counts
     # -------------------------------------------------------------------------
 
     def pixel_of(self, ra: np.ndarray, dec: np.ndarray) -> np.ndarray:
-        """RING index of the pixel containing each direction (deg).
+        """RING index of the pixel containing each direction (deg, ICRS).
 
         Directions falling in a dropped pixel get an index that matches
         no window of the grid.
         """
-        return _healpy().ang2pix(self._nside, ra, dec, lonlat=True)
+        ra = np.asarray(ra, dtype=float)
+        dec = np.asarray(dec, dtype=float)
+        if ra.shape != dec.shape:
+            raise ValueError(
+                f"ra and dec must have the same shape, got {ra.shape} vs {dec.shape}."
+            )
+        ra_e, dec_e = _frames.rotate(ra, dec, self._model._to_epoch)
+        return _healpy().ang2pix(self._nside, ra_e, dec_e, lonlat=True)
+
+    def index_of(self, ra: np.ndarray, dec: np.ndarray) -> np.ndarray:
+        """Position in the grid (``grid[i]``) of the pixel containing each
+        direction (deg, ICRS); -1 for the directions in no pixel of the
+        grid."""
+        position = np.full(_healpy().nside2npix(self._nside), -1)
+        position[self._pixels] = np.arange(self._pixels.size)
+        return position[self.pixel_of(ra, dec)]
 
     def expected_n_in_window(
         self,

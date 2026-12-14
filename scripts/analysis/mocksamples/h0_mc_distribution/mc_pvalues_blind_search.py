@@ -54,6 +54,17 @@ GIF_SECONDS = 0.5
 # H0 reference
 # ----------------------------------------------------------------------
 
+def pixel_frame(path: Path) -> tuple[float, int]:
+    """``(epoch_year, nside)`` of the pixels of a result file. The pixels are
+    laid out in the epoch frame of the exposure model (yr), so a blind search
+    and an H0 Monte Carlo share their pixels only when both agree."""
+    with np.load(path) as f:
+        if "epoch_year" not in f.files or "nside" not in f.files:
+            raise ValueError(f"{path} records no epoch_year/nside: it was made "
+                             "before the precession fix. Regenerate it.")
+        return float(f["epoch_year"]), int(f["nside"])
+
+
 def load_reference(mc_run_dir: Path) -> dict:
     """Per ring: the sorted suppressed Lambda values of its band and its
     fitted tail ``(q, b, lambda)``."""
@@ -231,6 +242,7 @@ def make_gif(paths: list[Path], output_path: Path) -> None:
 # ----------------------------------------------------------------------
 
 def main(mc_run_dir: Path, blind_search_run_dir: Path) -> None:
+    mc_frame = pixel_frame(mc_run_dir / "skies.npz")
     ref = load_reference(mc_run_dir)
     mc_x = mc_sky_fisher(mc_run_dir, ref)
     print(f"{mc_x.size} MC skies: X/2k = {mc_x.mean():.4f} +- {mc_x.std():.4f}")
@@ -241,6 +253,12 @@ def main(mc_run_dir: Path, blind_search_run_dir: Path) -> None:
     )
     summary, plots = [], []
     for d in datasets:
+        frame = pixel_frame(d / "results.npz")
+        if frame != mc_frame:
+            raise ValueError(
+                f"{d.name}: pixels at (epoch_year, nside) = {frame}, the H0 Monte "
+                f"Carlo at {mc_frame}. They do not share their pixels."
+            )
         with np.load(d / "results.npz") as f:
             lambdas, rings = f["lambda_array"], f["rings"]
         tested = np.isfinite(lambdas)

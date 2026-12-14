@@ -2,7 +2,6 @@ __pycache__/
 *.pyc
 .vscode/
 # Claude Code setup (personal working environment, not part of the project)
-CLAUDE.md
 .claude/
 reviews/
 output/

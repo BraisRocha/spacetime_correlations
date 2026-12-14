@@ -518,9 +518,9 @@ class EventSample:
         The events kept are those where ``mask`` is True. Without a
         ``mask`` it is computed here as ``window.contains(self.ra, self.dec)``.
         Passing one skips that test, e.g. when the events of many
-        :class:`HealpixWindow` are assigned at once with a single
-        ``ang2pix`` call; it is then the caller's responsibility that the
-        mask matches ``window``.
+        :class:`HealpixWindow` are assigned at once with
+        :meth:`HealpixGrid.index_of`; it is then the caller's
+        responsibility that the mask matches ``window``.
 
         The returned sample carries an updated ``expected_n`` set to
         ``window.expected_n_in_window(self.n_total, self.exposure_model)``,
@@ -725,7 +725,7 @@ class EventSample:
             per-window pipeline: a flare would overwrite
             ``n_flare`` random slots in a hypothetical full-sky parent
             of size ``n_total``; each such slot lies inside the window
-            with probability ``p = E(window) / E_sky``, the window's
+            with probability ``p = ℰ(window) / ℰ_sky``, the window's
             share of the observatory's total exposure, so on average
             ``p * n_flare`` of them are no longer in the in-window
             sample::

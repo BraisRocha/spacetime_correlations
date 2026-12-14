@@ -1,0 +1,370 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt}
+\usepackage{tikz}
+\usetikzlibrary{decorations.pathreplacing,patterns}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black]{hyperref}
+
+\definecolor{binc}{HTML}{F47230}
+\definecolor{allc}{HTML}{9C9C9C}
+\definecolor{okc}{HTML}{257DE0}
+
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\Tobs}{T}
+
+\title{Gap times in bins of a Poisson sample:\\ why the exponential tail is suppressed}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5cm}
+
+\section{The question}
+
+Events are produced in a region (for simplicity, a square) as an ideal
+Poisson process with rate $\lambda$. The square is divided into $N$ equal bins
+and we look at the events of one bin. Two questions follow:
+
+\begin{enumerate}
+  \item Is the bin process still Poisson, with what rate, and are the time
+        gaps between its consecutive events exponentially distributed?
+  \item When the gaps of a bin are measured in a sample of finite length, a
+        deficit of long gaps appears, even though the whole-square sample
+        looks perfectly exponential. Where does it come from, and how large
+        is it?
+\end{enumerate}
+
+The short answers: the bin is an exact Poisson process with rate $\lambda/N$
+and exponential gaps. However, the bin is always observed over a period set by
+the whole sample, not by its own events. Only the gaps that fit inside that
+period are seen, which suppresses the tail by a factor $\simeq 1-\Delta t/T$.
+The bin's gaps are $N$ times longer than those of the whole square, so the
+same period cuts a much larger part of their distribution.
+
+\section{Poisson process and exponential gaps}
+
+A Poisson process with rate $\lambda$ is defined by two properties:
+(i) the number of events in any time window of length $\tau$ is
+Poisson-distributed with mean $\lambda\tau$, and (ii) the counts in
+non-overlapping windows are independent (\emph{independent increments}).
+The probability of no event during a time $\Delta t$ after any instant is
+therefore
+\begin{equation}
+  S(\Delta t) \equiv P(\text{gap} > \Delta t) = e^{-\lambda\Delta t},
+  \qquad
+  f(\Delta t) = -\frac{\dd S}{\dd\Delta t} = \lambda e^{-\lambda \Delta t}.
+  \label{eq:exp}
+\end{equation}
+$S$ is the \emph{survival function} of the gaps and $f$ their density, with
+mean gap $1/\lambda$. Throughout this note gaps are measured in units of the
+mean gap of the process being studied, $k=\lambda\Delta t$, so that the ideal
+prediction is simply $S(k)=e^{-k}$.
+
+To compare data with~\eqref{eq:exp} in the tail, we use the empirical survival
+function (one minus the cumulative fraction of sorted gaps) rather than a
+histogram. On a logarithmic scale, a histogram of an exponential tail has
+many empty bins, which are not drawn and look like a deficit.
+
+\section{Dividing the square into bins}
+
+Each event lands at a uniformly distributed position, independently of its
+time and of the other events. It therefore falls in a given bin with
+probability $p=A_\text{bin}/A=1/N$, like an independent coin flip. If $n$
+events occur in a window $\tau$, the bin receives $j\sim\mathrm{Bin}(n,p)$ of
+them. Averaging over $n\sim\mathrm{Poisson}(\lambda\tau)$, with $q=1-p$:
+\begin{equation}
+  P(j) = \sum_{n\ge j} \frac{e^{-\lambda\tau}(\lambda\tau)^n}{n!}
+         \binom{n}{j} p^j q^{n-j}
+       = \frac{e^{-\lambda\tau}(p\lambda\tau)^j}{j!}
+         \sum_{n\ge j}\frac{(q\lambda\tau)^{n-j}}{(n-j)!}
+       = \frac{e^{-p\lambda\tau}(p\lambda\tau)^j}{j!}.
+  \label{eq:thin}
+\end{equation}
+The coin flips are independent from event to event, so counts in
+non-overlapping windows stay independent. Both defining properties hold, so
+\textbf{the bin is a Poisson process with rate $\mu=\lambda/N$}, and by
+\eqref{eq:exp} its gaps are exponential with mean $N/\lambda$. (For bins that
+are not equal, or a density that is not uniform, $\mu=p\lambda$ with $p$ the
+probability of landing in the bin.)
+
+This is the ideal statement, valid for an endless process.
+Figure~\ref{fig:ideal} shows it in a long simulated sample: $\lambda=50$, an
+observation time of $2\times10^4$ (about $10^6$ events), $N=16$. Both the
+whole square and the bin follow $e^{-k}$ out to probabilities of $10^{-5}$.
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{fig_ideal.pdf}
+  \caption{Survival function of the gaps in one long sample, for the whole
+  square (left) and one bin (right). The band is the $\pm2\sigma$ binomial
+  uncertainty around $e^{-k}$. The bin has about $62\,500$ events in the
+  sample.}
+  \label{fig:ideal}
+\end{figure}
+
+\section{A bin inside a finite sample}
+
+Every real sample spans a finite period. We consider two ways of producing a
+whole-square sample:
+\begin{itemize}
+  \item[(a)] \emph{fixed time:} keep all events in $[0,\Tobs]$, as in a data
+        set taken over a fixed period;
+  \item[(b)] \emph{fixed number:} draw $M$ exponential gaps and stop at the
+        $M$-th event. Here every whole-square gap is a complete, untouched
+        exponential draw, so this is the ``ideal sample''.
+\end{itemize}
+In both cases the bin is observed over a period that is \emph{set by the whole
+sample, not by the bin's own events}. The sample usually starts and ends on
+events of other bins, so the first and last bin events are followed or
+preceded by \emph{edge intervals} that are not complete gaps
+(Fig.~\ref{fig:timeline}a). In case (b) the whole square has no such
+intervals: it starts and ends on its own events.
+
+\begin{figure}[h]
+  \centering
+  \begin{tikzpicture}[x=1.15cm,y=1cm]
+    % (a) timeline
+    \node[anchor=west] at (-0.6,1.55) {\small (a)};
+    \draw[thick] (0,0) -- (12,0);
+    \foreach \t in {0,0.35,0.9,1.2,1.7,2.6,3.0,3.3,4.4,4.9,5.2,5.8,6.1,6.7,7.0,8.1,8.5,9.0,9.8,10.2,10.9,11.3,11.6,12}
+      \draw[allc,thick] (\t,-0.15) -- (\t,0.15);
+    \foreach \t in {2.1,4.0,7.6,9.3}
+      \draw[binc,line width=2pt] (\t,-0.25) -- (\t,0.25);
+    \fill[pattern=north east lines,pattern color=binc!70] (0,-0.12) rectangle (2.1,0.12);
+    \fill[pattern=north east lines,pattern color=binc!70] (9.3,-0.12) rectangle (12,0.12);
+    \draw[decorate,decoration={brace,amplitude=4pt}] (2.1,0.35) -- (4.0,0.35)
+      node[midway,above=3pt] {\scriptsize gap};
+    \draw[decorate,decoration={brace,amplitude=4pt}] (4.0,0.35) -- (7.6,0.35)
+      node[midway,above=3pt] {\scriptsize gap};
+    \draw[decorate,decoration={brace,amplitude=4pt}] (7.6,0.35) -- (9.3,0.35)
+      node[midway,above=3pt] {\scriptsize gap};
+    \node[below,align=center] at (1.05,-0.25) {\scriptsize edge interval};
+    \node[below,align=center] at (10.65,-0.25) {\scriptsize edge interval};
+    \node[below] at (0,-0.6) {\scriptsize start of sample};
+    \node[below] at (12,-0.6) {\scriptsize end of sample};
+    \draw[allc,thick] (3.6,-1.25) -- (3.6,-0.95); \node[right] at (3.65,-1.1) {\scriptsize whole-square event};
+    \draw[binc,line width=2pt] (7.0,-1.3) -- (7.0,-0.9); \node[right] at (7.05,-1.1) {\scriptsize bin event};
+    % (b) room argument
+    \begin{scope}[yshift=-3.2cm]
+      \node[anchor=west] at (-0.6,1.05) {\small (b)};
+      \fill[okc!15] (0,-0.2) rectangle (8,0.2);
+      \fill[allc!25] (8,-0.2) rectangle (12,0.2);
+      \draw[thick] (0,0) -- (12,0);
+      \draw[thick] (0,-0.3) -- (0,0.3) node[above] {\scriptsize $0$};
+      \draw[thick] (12,-0.3) -- (12,0.3) node[above] {\scriptsize $T$};
+      \draw[okc!70!black,line width=1.5pt,|-|] (2.5,0.55) -- (6.5,0.55)
+        node[midway,above] {\scriptsize gap of length $x$, starting at $s$};
+      \node[below] at (4,-0.25) {\scriptsize allowed starts: $s\in[0,T-x]$};
+      \node[below] at (10,-0.25) {\scriptsize the gap would end after $T$};
+      \draw[<->] (0,-0.95) -- (8,-0.95) node[midway,below] {\scriptsize $T-x$};
+      \draw[<->] (8,-0.95) -- (12,-0.95) node[midway,below] {\scriptsize $x$};
+    \end{scope}
+  \end{tikzpicture}
+  \caption{(a) A sample of whole-square events (grey) and the events of one
+  bin (orange). The bin's observed gaps are the complete intervals between its
+  events; the hatched edge intervals are not complete gaps. (b) The ``room''
+  argument: a gap of length $x$ is observed only if it starts in the first
+  $T-x$ of the observation period.}
+  \label{fig:timeline}
+\end{figure}
+
+\section{Which gaps are observed: derivation}
+
+Consider the bin as a Poisson process with rate $\mu$, observed during
+$[0,\Tobs]$, case (a). Define $m=\mu \Tobs$, the expected number of bin
+events in the period. The same derivation applies to the whole square with
+$\mu=\lambda$.
+
+\paragraph{Selection by length.}
+The gap that starts at event $t_i$ with length $\Delta t_i$ is observed only if
+\begin{equation}
+  t_i + \Delta t_i \le \Tobs .
+  \label{eq:select}
+\end{equation}
+Whether a gap is included therefore depends on \emph{its own length}. The
+underlying gaps are exponential, but the observed ones are a selected
+subsample.
+
+\paragraph{Counting the gaps that fit.}
+We need two consequences of independent increments: (P1) the expected number
+of events in $[s,s+\dd s]$ is $\mu\,\dd s$; (P2) given an event at $s$, the
+process after $s$ is a fresh Poisson process, so the time to the next event
+has density $\mu e^{-\mu x}$. An observed gap of length in $[x,x+\dd x]$
+needs an event at some $s\ge0$ and the next one at $s+x\le \Tobs$
+(Fig.~\ref{fig:timeline}b):
+\begin{equation}
+  \dd\,\mathbb{E}[\#\,\text{observed gaps}]
+  = \int_0^{\Tobs-x} (\mu\,\dd s)\,(\mu e^{-\mu x}\dd x)
+  = \mu^2(\Tobs-x)\,e^{-\mu x}\,\dd x .
+  \label{eq:room}
+\end{equation}
+An endless process would give $\Tobs\mu^2 e^{-\mu x}\dd x$ gaps of this length
+in a stretch of length $\Tobs$. The finite period therefore multiplies the
+exponential by an \emph{acceptance}
+\begin{equation}
+  A(x) = 1 - \frac{x}{\Tobs}, \qquad 0\le x\le \Tobs .
+  \label{eq:acc}
+\end{equation}
+
+\paragraph{Normalisation and distribution.}
+Integrating~\eqref{eq:room} over $0\le x\le \Tobs$ gives the expected number of
+observed gaps, $m-1+e^{-m}$. As a check: a period with $n\ge1$ events contains
+$n-1$ gaps, and one with $n=0$ contains none, so the expectation is
+$\mathbb{E}[\max(n-1,0)] = m - 1 + P(n=0) = m-1+e^{-m}$. The density of the
+observed gaps is
+\begin{equation}
+  f_\text{obs}(x) = \frac{\mu^2(\Tobs-x)\,e^{-\mu x}}{m-1+e^{-m}},
+  \qquad 0\le x \le \Tobs .
+  \label{eq:fobs}
+\end{equation}
+Integrating from $x$ to $\Tobs$ and changing to $k=\mu x$ gives the survival
+function and its ratio to the ideal exponential:
+\begin{align}
+  S_\text{obs}(k) &= \frac{(m-k-1)\,e^{-k} + e^{-m}}{m-1+e^{-m}},
+  \label{eq:Sobs}\\
+  R(k) \equiv \frac{S_\text{obs}(k)}{e^{-k}}
+  &= \frac{m-k-1+e^{k-m}}{m-1+e^{-m}}
+  \;\simeq\; 1-\frac{k}{m-1}\quad (m\gg1),
+  \qquad 0\le k\le m .
+  \label{eq:ratio}
+\end{align}
+
+\paragraph{Independent check.}
+Given $n$ events in $[0,\Tobs]$, their times are distributed as $n$ sorted
+uniform points: the probability of the configuration,
+$\mu^n e^{-\mu \Tobs}\dd t_1\cdots\dd t_n$, does not depend on where the
+points are. For uniform points, all $n+1$ intervals (the $n-1$ gaps and the
+two edge intervals) have the same distribution. The first one exceeds $x$ only
+if all points lie above $x$, so $P(\text{gap}>x\,|\,n)=(1-x/\Tobs)^n$.
+Weighting by the $n-1$ gaps and summing over $n\sim\mathrm{Poisson}(m)$
+reproduces the numerator of~\eqref{eq:Sobs}.
+
+\paragraph{Consequences.}
+\begin{itemize}
+  \item No gap longer than $\Tobs$ is ever observed: $A(\Tobs)=0$.
+  \item This is not a simple truncation. Cutting the exponential at $\Tobs$
+        and renormalising would give $R(k) = (1-e^{-(m-k)})/(1-e^{-m})\approx1$
+        for $k$ well below $m$. Instead, the acceptance~\eqref{eq:acc}
+        decreases linearly from $x=0$: for $m=20$, gaps of 3 mean gaps
+        (only 15\% of $\Tobs$) are already 16\% short.
+  \item The mean observed gap is
+        $\langle k\rangle_\text{obs} = \frac{m-2+(m+2)e^{-m}}{m-1+e^{-m}}
+        \simeq 1-\frac1m$, e.g.\ $0.76$ for $m=5$.
+\end{itemize}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.92\textwidth]{fig_window.pdf}
+  \caption{Tail ratio $S_\text{obs}(k)/e^{-k}$ for samples of fixed duration
+  $\Tobs$. One run of $4\times10^6$ events is cut into periods of length
+  $\Tobs$. The same periods give $m=\lambda \Tobs$ for the whole square (left)
+  and $m=\lambda \Tobs/N$ for each bin (right, 16 bins pooled). Points are the
+  simulation, lines Eq.~\eqref{eq:ratio}. Error bars are Poisson errors on
+  cumulative counts, so neighbouring points are correlated.}
+  \label{fig:window}
+\end{figure}
+
+\section{Why the bin is affected and the whole square is not}
+
+\paragraph{Same acceptance, different gaps.}
+In absolute time, $f_\text{obs}(x)\propto (1-x/\Tobs)\,\mu e^{-\mu x}$. The
+acceptance depends only on $\Tobs$, so it is \emph{the same for the whole
+square and for every bin}. What differs is how far into it the gaps reach.
+The average fraction of gaps lost is $\langle x\rangle/\Tobs = 1/m$:
+\begin{equation}
+  \text{whole square: } \frac{1}{\lambda \Tobs},
+  \qquad
+  \text{bin: } \frac{N}{\lambda \Tobs}.
+  \label{eq:loss}
+\end{equation}
+Dividing into bins lowers the rate while the period stays the same, so the
+loss is $N$ times larger. Figure~\ref{fig:window} shows this with identical
+periods: the whole square with $m=80$ loses 5\% at $k=4$, while its bins,
+with $m=5$, lose 91\%.
+
+\paragraph{The ideal sample, case (b).}
+When the whole sample stops at its own $M$-th event, its $M-1$ gaps are
+included because of their \emph{index}, not their length.
+Condition~\eqref{eq:select} never enters, so they are exactly exponential. For
+the bin, the end of the sample is the $M$-th \emph{whole-square} event, which
+is set by the other bins. For the bin this is an end imposed from outside,
+just like $\Tobs$ in case (a). The exact result counts bin gaps in units of
+whole-square events. A bin gap that spans $g$ whole-square gaps occurs with
+probability $p^2q^{g-1}$ at each of the $M-g$ starting positions that leave
+room for it. Its length is then a sum of $g$ exponentials, which exceeds
+$k$ (in bin units) with probability $Q(g,k/p)$, the regularised upper
+incomplete gamma function. Therefore
+\begin{equation}
+  S_\text{obs}(k) =
+  \frac{\sum_{g=1}^{M-1} (M-g)\,p^2 q^{g-1}\, Q(g,k/p)}
+       {\sum_{g=1}^{M-1} (M-g)\,p^2 q^{g-1}} .
+  \label{eq:exact}
+\end{equation}
+The factor $M-g$ is the same ``room'' argument as in~\eqref{eq:room}, counted
+in events instead of time. For the whole square ($p=1$, so $g\equiv1$) it is
+a constant and nothing is suppressed. For a bin, long gaps span many
+whole-square events and fit less often. Equation~\eqref{eq:ratio} with
+$m=pM$ is a good approximation; the small difference comes from the duration
+of an $M$-event sample fluctuating from sample to sample
+(Fig.~\ref{fig:count}).
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.52\textwidth]{fig_count.pdf}
+  \caption{Ideal samples of $M=80$ events with exactly exponential
+  whole-square gaps ($5\times10^4$ samples, $N=16$). The whole square is
+  unaffected; the bins, with on average 5 events, show a strong suppression.
+  Solid orange: Eq.~\eqref{eq:exact}; dashed: Eq.~\eqref{eq:ratio} with
+  $m=5$.}
+  \label{fig:count}
+\end{figure}
+
+\section{Where the missing gaps go}
+
+The long gaps that do not fit are exactly the ones that straddle the start or
+the end of the sample. They appear as the edge intervals of
+Fig.~\ref{fig:timeline}a instead of as complete gaps. These intervals still
+carry information. With bin events $t_1<\dots<t_n$ in $[0,\Tobs]$, the first
+interval $t_1$ is a complete waiting time from a fixed start (density
+$\mu e^{-\mu t_1}$). The $n-1$ gaps contribute $\mu e^{-\mu\Delta t_i}$. The
+last interval only tells us that the next gap is longer than $\Tobs-t_n$
+(probability $e^{-\mu(\Tobs-t_n)}$; it is \emph{censored}). The product
+\begin{equation}
+  L(\mu) = \mu^n e^{-\mu \Tobs}
+\end{equation}
+is the Poisson likelihood, with maximum at $\hat\mu=n/\Tobs$. If only the
+complete gaps are used, as if they were independent exponential draws, one
+obtains $\hat\mu=(n-1)/(t_n-t_1)$. Since $t_n-t_1<\Tobs$, this overestimates
+the rate, consistent with the mean observed gap $1-1/m$. At low rate the edge
+intervals carry a large share of the time. Moreover, a fraction
+$e^{-m}(1+m)$ of the bins (4\% for $m=5$) contain 0 or 1 events and have no
+complete gap at all.
+
+\section{Summary}
+
+\begin{itemize}
+  \item A Poisson process of rate $\lambda$, divided into $N$ equal bins,
+        gives in each bin an exact Poisson process of rate $\lambda/N$ with
+        exponential gaps (Eq.~\ref{eq:thin}).
+  \item In any finite sample, each bin is observed over a period set by the
+        whole sample, not by its own events. Only gaps that fit inside it are
+        seen, with acceptance $1-\Delta t/\Tobs$ (Eq.~\ref{eq:acc}).
+  \item The gaps themselves remain exponential; the deviation comes from
+        which ones are observed. The tail is suppressed by
+        $R(k)\simeq1-k/(m-1)$, where $m$ is the expected number of events
+        \emph{per bin} in the period (Eq.~\ref{eq:ratio}).
+  \item The whole square is barely affected (or not at all, if the sample
+        ends on its own events), because its gaps are $N$ times shorter
+        (Eq.~\ref{eq:loss}).
+  \item Counts in time windows remain exactly Poisson. Gap-based quantities
+        must be compared with a simulation that uses the same observation
+        period, not with the exponential formula.
+\end{itemize}
+
+\end{document}

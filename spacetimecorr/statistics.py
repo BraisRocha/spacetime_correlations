@@ -1,68 +1,69 @@
 """
-Lambda anisotropy estimator and its sampling distributions.
+Lambda statistic for clustering in a one-dimensional exposure coordinate,
+its null distribution, and p-value and significance utilities.
 
-This module bundles the statistical machinery used by the pipeline:
+Lambda (see :func:`lambda_estimator`) is a sum over the spacings of n sorted
+values; it is large when the spacings are small compared with 1 / r, the
+mean spacing of a Poisson process of rate r. Lambda, p-values and
+significances are dimensionless.
 
-- The Lambda test statistic itself (:func:`lambda_estimator`), computed
-  from the spacings of sorted per-event directional-exposure values on
-  an :class:`~spacetimecorr.event_sample.EventSample`.
-- The **conditional** distribution of Lambda at fixed event count,
-  ``Lambda | n ~ Gamma(n - 1, 1)``: PDF, CDF, survival function and
-  Gaussian-equivalent significance
-  (``lambda_conditional_*``).
-- The **marginal** distribution of Lambda under
-  ``N ~ Poisson(mu)`` truncated to ``N >= 2``: PDF, log-survival,
-  significance, inverse-significance and sampler
-  (``lambda_marginal_*``).
-- Monte-Carlo helpers: :func:`empirical_p_values` for empirical
-  one-sided p-values against a null sample, and the visualisation
-  helper :func:`plot_lambda_joint_heatmap`.
-- Conversion utilities :func:`pvalue_to_sigma` /
-  :func:`sigma_to_pvalue`.
+- :func:`lambda_estimator`: the statistic Lambda.
+- ``lambda_pdf``, ``lambda_cdf``, ``lambda_sf``, ``lambda_logsf``,
+  ``lambda_sigma``, ``lambda_rvs``: the law ``Gamma(n - 1, 1)`` of Lambda
+  at fixed n. When it is exact is stated in :func:`lambda_pdf`.
+- :func:`lambda_estimator_bounded`: variant of Lambda built with the
+  gap distribution of a Poisson process of mean mu on a bounded interval.
+- ``fisher_*``: Fisher's method for combining independent p-values.
+- ``poisson_mid_*``: mid-p value and significance of a Poisson count.
+- :func:`empirical_pvalue`: p-value from a sample of null values.
+- :func:`pvalue_to_sigma`, :func:`sigma_to_pvalue`: conversion between
+  one-sided p-values and Gaussian-equivalent significances.
 
-All p-values follow the upper-tail convention: more anisotropic samples
-produce larger Lambda values, so the p-value is ``P(Lambda >= x)``.
+For the Lambda functions the p-value is the upper tail, ``P(Lambda >= x)``.
 """
 
 from __future__ import annotations
 
-from typing import Tuple
+from typing import TYPE_CHECKING
 
 import numpy as np
-import scipy.optimize as sco
 import scipy.stats as scp
 import scipy.special as scs
-import os
 
-from .event_sample import EventSample
-
-
-def _pyplot():
-    """Lazy matplotlib.pyplot import (avoids requiring a display at import time)."""
-    import matplotlib.pyplot as plt
-    return plt
+if TYPE_CHECKING:
+    from .event_sample import EventSample
 
 # --------------------------------------------------------------------------------
-# Lambda Conditional PDF | $f_{Lambda}(x|n) = Gamma(n-1,1)$
+# Lambda distribution at fixed n | $f_{Lambda}(x|n) = Gamma(n-1,1)$
 # --------------------------------------------------------------------------------
 
-def lambda_conditional_pdf(x, n_events):
+def lambda_pdf(x, n_events):
     """
-    Probability density of ``Lambda`` given ``n`` events::
+    Probability density of ``Gamma(n - 1, 1)``::
 
-        Lambda | n  ~  Gamma(shape = n - 1, scale = 1).
+        f(x | n) = x**(n - 2) * exp(-x) / (n - 2)!,    x >= 0.
+
+    This is the law of Lambda (see :func:`lambda_estimator`) at fixed n when
+    the n - 1 scaled spacings x_i are independent Exp(1) (each term
+    ``-ln(1 - exp(-x_i))`` is then Exp(1)), as for the first n points of a
+    homogeneous Poisson process of rate r on [0, inf), with n fixed.
+
+    It is not exact when the n values are independent and uniform on a
+    bounded interval [0, L] (a Poisson process on [0, L] given n): the
+    spacings then sum to at most L and are not independent. At fixed n the
+    p-values stay miscalibrated however large n is.
 
     Parameters
     ----------
     x : float or array-like
-        Evaluation point(s).
+        Value(s) of Lambda, ``x >= 0``.
     n_events : int or array-like of int
-        Number of events conditioning the distribution. Must be ``>= 2``.
+        Number of values n (n - 1 spacings), ``>= 2``.
 
     Returns
     -------
     float or numpy.ndarray
-        PDF value(s) at ``x``.
+        Density f(x | n).
     """
     x = np.asarray(x)
     n_events = np.asarray(n_events)
@@ -70,11 +71,10 @@ def lambda_conditional_pdf(x, n_events):
     shape = n_events - 1
     return scp.gamma.pdf(x, a=shape, loc=0.0, scale=1.0)
 
-def lambda_conditional_cdf(x, n_events):
+def lambda_cdf(x, n_events):
     """
-    Cumulative distribution function of ``Lambda | n ~ Gamma(n-1, 1)``.
-
-    Parameters and returns mirror :func:`lambda_conditional_pdf`.
+    Cumulative distribution ``P(Lambda <= x | n)`` of ``Gamma(n - 1, 1)``.
+    Parameters as in :func:`lambda_pdf`, where the validity is stated.
     """
     x = np.asarray(x)
     n_events = np.asarray(n_events)
@@ -82,12 +82,16 @@ def lambda_conditional_cdf(x, n_events):
     shape = n_events - 1
     return scp.gamma.cdf(x, a=shape, loc=0.0, scale=1.0)
 
-def lambda_conditional_sf(x, n_events):
+def lambda_sf(x, n_events):
     """
-    Upper-tail probability ``P(Lambda >= x | n)`` for ``Lambda | n ~ Gamma(n-1, 1)``.
+    Upper-tail probability of ``Gamma(n - 1, 1)``, the one-sided p-value
+    of Lambda::
 
-    This is the conditional p-value associated with the observed Lambda
-    value at fixed event count ``n``.
+        P(Lambda >= x | n) = Gamma(n - 1, x) / Gamma(n - 1),
+
+    with Gamma(a, x) the upper incomplete gamma function. Parameters as in
+    :func:`lambda_pdf`, where the validity is stated. Underflows to 0.0 for
+    p below about 1e-310.
     """
     x = np.asarray(x)
     n_events = np.asarray(n_events)
@@ -95,12 +99,10 @@ def lambda_conditional_sf(x, n_events):
     shape = n_events - 1
     return scp.gamma.sf(x, a=shape, loc=0.0, scale=1.0)
 
-def lambda_conditional_logsf(x, n_events):
+def lambda_logsf(x, n_events):
     """
-    Logarithm of the conditional upper-tail probability,
-    ``log P(Lambda >= x | n)``.
-
-    Useful when the survival function underflows (very large ``x``).
+    Natural logarithm of :func:`lambda_sf`. It has the same range: it is
+    -inf where ``lambda_sf`` underflows.
     """
     x = np.asarray(x)
     n_events = np.asarray(n_events)
@@ -108,53 +110,36 @@ def lambda_conditional_logsf(x, n_events):
     shape = n_events - 1
     return scp.gamma.logsf(x, a=shape, loc=0.0, scale=1.0)
 
-def lambda_conditional_sigma(x, n_events):
+def lambda_sigma(x, n_events):
     """
-    One-sided Gaussian-equivalent significance corresponding
-    to the upper-tail p-value.
+    One-sided Gaussian-equivalent significance of ``p = lambda_sf(x, n)``::
+
+        sigma = Phi^{-1}(1 - p),
+
+    with Phi the standard normal CDF. Returns inf above about 38 sigma,
+    where p underflows.
     """
     x = np.asarray(x)
     n_events = np.asarray(n_events)
 
-    p = lambda_conditional_sf(x, n_events)
+    p = lambda_sf(x, n_events)
     return scp.norm.isf(p)
 
-# Consider removing these two functions:
-########################################
-def lambda_conditional_pvalue(x, n_events):
-    """Alias for :func:`lambda_conditional_sf`, the conditional upper-tail p-value."""
-    x = np.asarray(x)
-    n_events = np.asarray(n_events)
-
-    return lambda_conditional_sf(x, n_events)
-
-def lambda_conditional_pvalue_and_sigma(x, n_events):
+def lambda_rvs(n_events, size=1, random_state=None):
     """
-    Return both the conditional p-value ``P(Lambda >= x | n)`` and its
-    one-sided Gaussian-equivalent significance.
-    """
-    x = np.asarray(x)
-    n_events = np.asarray(n_events)
-
-    p = lambda_conditional_sf(x, n_events)
-    z = scp.norm.isf(p)
-    return p, z
-########################################
-
-def lambda_conditional_rvs(n_events, size=1, random_state=None):
-    """
-    Draw random samples from ``Lambda | n ~ Gamma(n-1, 1)``.
+    Random draws of Lambda from ``Gamma(n - 1, 1)``; validity as in
+    :func:`lambda_pdf`.
 
     Parameters
     ----------
     n_events : int or array-like of int
-        Conditioning event count(s); must be ``>= 2``.
+        Number of values n, ``>= 2``.
     size : int or tuple of int, optional
-        Sample size, forwarded to ``scipy.stats.gamma.rvs``.
+        Shape of the output.
     random_state : int, numpy.random.Generator, or None, optional
-        Random state forwarded to ``scipy.stats``.
+        Seed or generator for the random stream.
     """
-    shape = n_events - 1
+    shape = np.asarray(n_events) - 1
     return scp.gamma.rvs(
         a=shape,
         loc=0.0,
@@ -164,195 +149,41 @@ def lambda_conditional_rvs(n_events, size=1, random_state=None):
     )
 
 # --------------------------------------------------------------------------------
-# Lambda Marginal PDF | $f_{Lambda}(x) = e^{-mu-x}frac{mu}{x}I_{2}(2sqrt(mu*x))$
-# --------------------------------------------------------------------------------
-
-def lambda_marginal_pdf(x, mu):
-    """
-    Continuous part of the marginal PDF of Lambda for x > 0.
-
-    f_Lambda(x) = exp(-mu - x) * (mu / x) * I_2(2 * sqrt(mu * x))
-
-    Notes
-    -----
-    This is the non-atomic part only. It is not normalized over 
-    (0, inf); there is leftover point mass at x = 0 with 
-    P(x=0) = exp(-mu) * (1 + mu).
-    """
-
-    x = np.asarray(x, dtype=float)
-
-    pdf = np.zeros_like(x, dtype=float)
-    mask = x > 0
-
-    # I_2(z) overflows for z above ~700, where exp(-mu - x) underflows, so
-    # the scaled Bessel function ive(2, z) = iv(2, z) * exp(-z) is used:
-    # its exponent, z - mu - x = -(sqrt(mu) - sqrt(x))**2, is never positive.
-    xm = x[mask]
-    z = 2.0 * np.sqrt(mu * xm)
-    pdf[mask] = np.exp(z - mu - xm) * (mu / xm) * scs.ive(2, z)
-
-    return pdf if pdf.ndim > 0 else float(pdf)
-
-def lambda_marginal_logsf(x, mu, nmax=None):
-    """
-    Log survival function of the marginal Lambda distribution.
-
-    log SF(x) = log P(Lambda >= x)
-              = log[ exp(-mu) * sum_{n=2}^infty mu^n / n! * Q(n-1, x) ]
-
-    where Q(n-1, x) is the regularized upper incomplete gamma function.
-
-    Parameters
-    ----------
-    x : float or array-like
-        Evaluation point(s).
-    mu : float
-        Poisson mean parameter; must be > 0.
-    nmax : int or None, optional
-        Truncation index for the infinite sum. If None, a conservative
-        automatic value is used.
-
-    Returns
-    -------
-    float or ndarray
-        log survival function at x.
-    """
-
-    if mu <= 0:
-        raise ValueError("mu must be > 0")
-
-    x = np.asarray(x, dtype=float)
-
-    if np.any(x <= 0):
-        raise ValueError("This implementation expects x > 0")
-
-    if nmax is None:
-        # Conservative Poisson-tail truncation
-        nmax = max(50, int(np.ceil(mu + 10.0 * np.sqrt(mu + 1.0) + 50.0)))
-
-    n = np.arange(2, nmax + 1, dtype=float)
-    a = n - 1.0  # Gamma shapes
-
-    # log Poisson weights: log[e^{-mu} mu^n / n!]
-    logw = -mu + n * np.log(mu) - scs.gammaln(n + 1.0)
-
-    # Vectorised over x: flatten so broadcasting works for any input shape.
-    x_flat = np.atleast_1d(x).ravel()
-    logQ = scp.gamma.logsf(x_flat[:, None], a=a[None, :], loc=0.0, scale=1.0)
-    out = scs.logsumexp(logw[None, :] + logQ, axis=1)
-
-    if np.ndim(x) == 0:
-        return float(out[0])
-    return out.reshape(np.shape(x))
-
-def lambda_marginal_sf(x, mu, nmax=None):
-    """
-    Survival function SF(x) = P(Lambda >= x)
-    computed as exp(logsf) for numerical consistency.
-    """
-    logsf = lambda_marginal_logsf(x, mu, nmax=nmax)
-    return np.exp(logsf)
-
-def lambda_marginal_sigma(x, mu, nmax=None):
-    """
-    One-sided Gaussian-equivalent significance corresponding
-    to the upper-tail p-value for the marginal Lambda distribution.
-    """
-    p = lambda_marginal_sf(x, mu, nmax=nmax)
-    return scp.norm.isf(p)
-
-def lambda_marginal_isigma(sigma, mu, nmax=None):
-    """
-    Lambda threshold corresponding to a given one-sided Gaussian significance.
-
-    Numerically inverts :func:`lambda_marginal_sigma` via Brent's method.
-    The lower bracket starts at 1.0 to avoid the mass point at Lambda = 0.
-    """
-    p_target = scp.norm.sf(sigma)
-    return sco.brentq(
-        lambda x: lambda_marginal_sf(x, mu, nmax=nmax) - p_target,
-        1.0, 1e4,
-    )
-
-# Consider removing these two functions:
-########################################
-def lambda_marginal_pvalue(x, mu, nmax=None):
-    """Alias for :func:`lambda_marginal_sf`, the marginal upper-tail p-value."""
-    return lambda_marginal_sf(x, mu, nmax=nmax)
-
-def lambda_marginal_pvalue_and_sigma(x, mu, nmax=None):
-    """
-    Return both the marginal p-value ``P(Lambda >= x)`` (with ``N ~ Poisson(mu)``,
-    truncated to ``N >= 2``) and its one-sided Gaussian-equivalent significance.
-    """
-    p = lambda_marginal_sf(x, mu, nmax=nmax)
-    z = scp.norm.isf(p)
-    return p, z
-########################################
-
-def lambda_marginal_rvs(mu, size=1, random_state=None):
-    """
-    Random samples from the marginal Lambda distribution.
-
-    Construction:
-      N ~ Poisson(mu)
-      Lambda | N=n ~ Gamma(n-1, 1), for n >= 2
-
-    Samples with N < 2 are rejected and resampled, so this generates
-    from the marginal distribution corresponding to the series starting
-    at n=2.
-    """
-    if mu <= 0:
-        raise ValueError("mu must be > 0")
-
-    rng = np.random.default_rng(random_state)
-
-    size_tuple = np.atleast_1d(size)
-    total = int(np.prod(size_tuple))
-
-    out = np.empty(total, dtype=float)
-    filled = 0
-
-    while filled < total:
-        need = total - filled
-
-        n = rng.poisson(mu, size=need)
-        valid = n >= 2
-        nv = n[valid]
-
-        if nv.size == 0:
-            continue
-
-        draws = rng.gamma(shape=nv - 1.0, scale=1.0)
-        k = draws.size
-        out[filled:filled + k] = draws
-        filled += k
-
-    if np.isscalar(size):
-        return out[0] if size == 1 else out
-    return out.reshape(size)
-
-# --------------------------------------------------------------------------------
-# Anisotropy estimators
+# Lambda estimators
 # --------------------------------------------------------------------------------
 
 def lambda_estimator(sample: EventSample) -> float:
     """
-    Compute the Lambda test statistic and its p-value.
+    Lambda statistic of the spacings of the events' exposure values.
 
-    The statistic is computed from the spacings of the sorted directional exposure
-    values. The p-value is obtained from the Gamma survival function.
+    With E_(1) < ... < E_(n) the sorted exposure values and r the expected
+    number of values per unit of E::
+
+        x_i    = r * (E_(i+1) - E_(i)),    i = 1, ..., n - 1,
+        Lambda = - sum_i ln(1 - exp(-x_i)).
+
+    E is in any unit and r in its inverse; x_i and Lambda are dimensionless.
+    1 - exp(-x_i) is the Exp(1) CDF at x_i, so a term is large when a
+    spacing is much smaller than 1 / r. Lambda depends only on the spacings.
+    Its law at fixed n is given in :func:`lambda_pdf`.
 
     Parameters
     ----------
-    sample:
-        EventSample instance with directional exposure already computed.
+    sample : EventSample
+        Uses ``exposure`` (the n values E_i, finite and all different),
+        ``expected_exposure_rate`` (r) and ``n_sample`` (n, at least 2).
 
     Returns
     -------
-    lambda_stat:
-        Lambda estimator
+    float
+        Lambda, >= 0. The statistic only, not a p-value.
+
+    Raises
+    ------
+    RuntimeError
+        If the exposure is not set.
+    ValueError
+        If n < 2, an exposure value is not finite, or two values coincide.
     """
 
     if not sample.has_exposure:
@@ -371,9 +202,7 @@ def lambda_estimator(sample: EventSample) -> float:
     exposure = np.asarray(sample.exposure, dtype=float)
     if not np.all(np.isfinite(exposure)):
         raise ValueError(
-            "lambda_estimator: sample.exposure contains non-finite values. "
-            "Did you call inject_flare() without a subsequent "
-            "assign_cumul_exposure() to fill the background slots?"
+            "lambda_estimator: sample.exposure contains non-finite values."
         )
 
     # Spacings of sorted exposure values
@@ -401,40 +230,76 @@ def lambda_estimator(sample: EventSample) -> float:
     return lambda_stat
 
 
-def lambda_estimator_suppressed_cdf(exposure: np.ndarray, rate: float, mu: float) -> float:
+def lambda_estimator_bounded(exposure: np.ndarray, rate: float, mu: float) -> float:
     """
-    Lambda with the exact CDF of the gaps between consecutive events of a
-    Poisson process observed in a window of ``mu`` expected events::
+    Lambda statistic with the pooled gap CDF of a Poisson process on a
+    bounded interval in place of the Exp(1) CDF.
 
-        Lambda = -sum log F(x_i),    x_i = rate * gap_i
+    With E_(1) < ... < E_(n) the sorted values, r the expected number of
+    values per unit of E, and x_i = r * (E_(i+1) - E_(i))::
 
-        F(x) = int_0^x (mu - t) * exp(-t) dt / (mu - 1 + exp(-mu))
-             = [(mu - 1) * (1 - exp(-x)) + x * exp(-x)] / (mu - 1 + exp(-mu))
+        Lambda = - sum_{i=1}^{n-1} ln F(x_i),
 
-    The gaps are those between consecutive sorted exposure values. With
-    ``rate = mu / E_max`` every gap has ``x <= mu``, where ``F(mu) = 1``.
+        F(x) = int_0^x (mu - t) exp(-t) dt / (mu - 1 + exp(-mu))
+             = [(mu - 1)(1 - exp(-x)) + x exp(-x)] / (mu - 1 + exp(-mu)),
+               0 <= x <= mu.
+
+    For a Poisson process of rate r on [0, L], with mu = r * L,
+    (mu - t) exp(-t) dt is the expected number of gaps with length in
+    [t, t + dt]: a gap of length t can start only in [0, mu - t], which
+    suppresses long gaps relative to Exp(1). mu - 1 + exp(-mu) is the
+    expected number of gaps, so F is the CDF of the gaps pooled over many
+    realisations. At fixed n a gap has CDF 1 - (1 - x / mu)**n and the
+    gaps are dependent, so Lambda at fixed n is not Gamma(n - 1, 1).
 
     Parameters
     ----------
-    exposure:
-        Directional exposure values of the events of one window.
-    rate:
-        Expected number of events per unit exposure.
-    mu:
-        Expected number of events in the window.
+    exposure : array-like of float
+        The n values E_i, in [0, L], in any unit; finite and all different.
+    rate : float
+        r = mu / L, in the inverse unit of E. Then every x_i <= mu; beyond
+        mu, F is not a CDF.
+    mu : float
+        Expected number of values on [0, L], dimensionless, > 0.
 
     Returns
     -------
-    lambda_stat:
-        Lambda estimator
+    float
+        Lambda, >= 0 (dimensionless). The statistic only, not a p-value.
+
+    Raises
+    ------
+    ValueError
+        If fewer than 2 values are given, a value is not finite, two values
+        coincide, or the values span more than mu / rate.
     """
-    gaps = np.diff(np.sort(np.asarray(exposure, dtype=float)))
+    exposure = np.asarray(exposure, dtype=float)
+    if exposure.size < 2:
+        raise ValueError(
+            "lambda_estimator_bounded: need at least 2 exposure values."
+        )
+    # NaN comparisons evaluate to False, so the tie check below would let a
+    # NaN through and return a NaN statistic.
+    if not np.all(np.isfinite(exposure)):
+        raise ValueError(
+            "lambda_estimator_bounded: exposure contains non-finite values."
+        )
+
+    exposure = np.sort(exposure)
+    gaps = np.diff(exposure)
 
     # As in lambda_estimator: ties send log F to -inf.
     if np.any(gaps <= 0.0):
         raise ValueError(
-            "lambda_estimator_suppressed_cdf: duplicate (or non-increasing) "
+            "lambda_estimator_bounded: duplicate (or non-increasing) "
             "exposure values detected."
+        )
+    # Valid inputs lie in an interval of length mu / rate, so every x_i <= mu,
+    # where F(mu) = 1; beyond mu, F is not a CDF. The tolerance absorbs the
+    # rounding of rate = mu / L.
+    if (exposure[-1] - exposure[0]) * rate > mu * (1.0 + 1e-9):
+        raise ValueError(
+            "lambda_estimator_bounded: values span more than mu / rate."
         )
 
     x = gaps * rate
@@ -469,9 +334,7 @@ def fisher_statistic(p_values: float | np.ndarray) -> float:
     Notes
     -----
     A p-value of exactly ``0`` yields ``X = +inf`` (and hence a combined
-    significance of infinity). This can happen with empirical p-values that
-    hit the resolution floor (see :func:`empirical_p_values`); treat such an
-    input as "smaller than the Monte-Carlo resolution", not as exact zero.
+    significance of infinity).
     """
     p = _validate_p_values(p_values)
     return float(-2.0 * np.sum(np.log(p)))
@@ -623,13 +486,14 @@ def pvalue_to_sigma(p):
     Returns
     -------
     sigma : float or ndarray
-        Gaussian-equivalent significance/significances.
+        Gaussian-equivalent significance/significances. Finite: p = 0 and
+        p = 1 are clipped, giving about +37.5 and -8.2.
     """
     p = _validate_p_values(p)
 
-    # Avoid infinities at exactly 0 or 1
-    eps = np.finfo(float).tiny
-    p = np.clip(p, eps, 1.0 - eps)
+    # Clip so that p = 0 and p = 1 give finite values. The upper bound is
+    # the largest double below 1: 1 - tiny would round to 1.
+    p = np.clip(p, np.finfo(float).tiny, np.nextafter(1.0, 0.0))
 
     return scp.norm.isf(p)
 
@@ -650,7 +514,7 @@ def sigma_to_pvalue(sigma):
     sigma = np.asarray(sigma, dtype=float)
     return scp.norm.sf(sigma)
 
-def poisson_mid_p_value(n_obs: np.ndarray, mu: float) -> np.ndarray:
+def poisson_mid_pvalue(n_obs: np.ndarray, mu: float) -> np.ndarray:
     """Right-tail mid-p value from a Poisson counting test.
 
     p_mid = P(N > n_obs) + 0.5 * P(N = n_obs)  under N ~ Poisson(mu).
@@ -670,7 +534,7 @@ def poisson_mid_p_value(n_obs: np.ndarray, mu: float) -> np.ndarray:
     n_obs = np.asarray(n_obs, dtype=float)
     return scp.poisson.sf(n_obs, mu) + 0.5 * scp.poisson.pmf(n_obs, mu)
 
-def poisson_mid_p_sigma(n_obs: np.ndarray, mu: float) -> np.ndarray:
+def poisson_mid_sigma(n_obs: np.ndarray, mu: float) -> np.ndarray:
     """Gaussian-equivalent significance from a Poisson counting test.
 
     The p-value is computed using the mid-p prescription for the
@@ -693,160 +557,31 @@ def poisson_mid_p_sigma(n_obs: np.ndarray, mu: float) -> np.ndarray:
     sigma : float or ndarray
         Gaussian-equivalent significance(s).
     """
-    n_obs = np.asarray(n_obs, dtype=float)
-    pmf = scp.poisson.pmf(n_obs, mu)
-    p_mid = scp.poisson.sf(n_obs, mu) + 0.5 * pmf
-    return pvalue_to_sigma(p_mid)
-
-def plot_lambda_joint_heatmap(
-    mu,
-    output_dir,
-    nsigma_n=4.0,
-    lambda_half_width=70,
-    n_lambda=500,
-    filename="lambda_joint_heatmap.png",
-    label_fontsize=15,
-    tick_fontsize=13,
-    title_fontsize=16,
-    legend_fontsize=12,
-    log_range=30,
-):
-    """
-    Plot a heatmap over (n, Lambda) for the truncated model
-
-        N ~ Poisson(mu), conditioned on N >= 2
-        Lambda | N=n ~ Gamma(n-1, 1)
-
-    The heatmap color shows
-
-        P(N=n | N>=2) * f(Lambda | n)
-
-    Parameters
-    ----------
-    mu : float
-        Poisson mean parameter.
-    output_dir : str
-        Directory where the figure will be saved.
-    nsigma_n : float, optional
-        Half-width of the n-axis in units of sqrt(mu).
-    lambda_half_width : float, optional
-        Half-width of the Lambda axis around a reference median.
-    n_lambda : int, optional
-        Number of Lambda grid points.
-    filename : str, optional
-        Name of the output file.
-    label_fontsize, tick_fontsize, title_fontsize, legend_fontsize : int
-        Font sizes.
-    log_range : float, optional
-        Number of log10 units below the maximum to keep in the color scale.
-
-    Returns
-    -------
-    lambda_center : float
-        Reference Lambda value used to center the x-axis.
-    """
-
-    if mu <= 0:
-        raise ValueError("mu must be > 0")
-
-    # Representative central n
-    n_ref = max(2, int(round(mu)))
-
-    # n-range chosen from Poisson spread
-    n_half_width = max(8, int(np.ceil(nsigma_n * np.sqrt(mu + 1.0))))
-    n_min = max(2, n_ref - n_half_width)
-    n_max = n_ref + n_half_width
-    n_values = np.arange(n_min, n_max + 1)
-
-    # Reference Lambda center: median for representative n
-    lambda_center = scp.gamma.ppf(0.5, a=n_ref - 1, scale=1.0)
-    lam_min = max(1e-8, lambda_center - lambda_half_width)
-    lam_max = lambda_center + lambda_half_width
-    lambda_grid = np.linspace(lam_min, lam_max, n_lambda)
-
-    # Truncated Poisson weights: P(N=n | N>=2)
-    trunc_norm = 1.0 - np.exp(-mu) * (1.0 + mu)
-    weights = scp.poisson.pmf(n_values, mu) / trunc_norm
-
-    # Compute heatmap: P(N=n | N>=2) * f(Lambda | n)
-    Z = np.zeros((len(n_values), len(lambda_grid)))
-    for i, n in enumerate(n_values):
-        pdf_vals = scp.gamma.pdf(lambda_grid, a=n - 1, scale=1.0)
-        Z[i, :] = weights[i] * pdf_vals
-
-    # Log scaling
-    Z_log = np.log10(np.maximum(Z, 1e-300))
-    zmax = np.max(Z_log)
-    zmin = zmax - log_range
-
-    plt = _pyplot()
-    fig, ax = plt.subplots(figsize=(9, 6))
-
-    im = ax.imshow(
-        Z_log,
-        aspect="auto",
-        origin="lower",
-        extent=[lam_min, lam_max, n_min, n_max],
-        vmin=zmin,
-        vmax=zmax,
-    )
-
-    cbar = plt.colorbar(im, ax=ax)
-    cbar.set_label(
-        r"$\log_{10}\!\left[P(N=n\mid N\geq 2)\,f(\Lambda\mid n)\right]$",
-        fontsize=label_fontsize,
-    )
-    cbar.ax.tick_params(labelsize=tick_fontsize)
-
-    # Guide lines
-    ax.axhline(mu, linestyle="--", linewidth=1.5, color="white",
-               label=fr"$\mu = {mu:.2f}$")
-    ax.axvline(lambda_center, linestyle="--", linewidth=1.5, color="red",
-               label=fr"reference median $\Lambda \approx {lambda_center:.2f}$")
-
-    ax.set_xlabel(r"$\Lambda$", fontsize=label_fontsize)
-    ax.set_ylabel(r"Number of events $n$", fontsize=label_fontsize)
-    ax.set_title(
-        r"Heatmap of $P(N=n\mid N\geq 2)\,f(\Lambda\mid n)$",
-        fontsize=title_fontsize,
-    )
-
-    ax.tick_params(axis="both", labelsize=tick_fontsize)
-    ax.legend(fontsize=legend_fontsize)
-
-    plt.tight_layout()
-
-    os.makedirs(output_dir, exist_ok=True)
-    save_path = os.path.join(output_dir, filename)
-    plt.savefig(save_path, dpi=300, bbox_inches="tight")
-    plt.close(fig)
-    return lambda_center
+    return pvalue_to_sigma(poisson_mid_pvalue(n_obs, mu))
 
 # --------------------------------------------------------------------------------
 # Empirical (Monte-Carlo based) p-values
 # --------------------------------------------------------------------------------
 
-def empirical_p_values(null_estimators: np.ndarray, estimators: np.ndarray) -> np.ndarray:
+def empirical_pvalue(null_estimators: np.ndarray, estimators: np.ndarray) -> np.ndarray:
     """
-    Compute empirical one-sided p-values from a null distribution.
+    Empirical upper-tail p-values of ``estimators`` against a null sample::
 
-    The p-value for each estimator x is defined as the fraction of null
-    simulations with estimator values smaller than or equal to x, i.e.
+        p(x) = (1 + #{null >= x}) / (1 + N_null)
 
-        p(x) = #{null <= x} / N_null
-
-    This convention assumes that more negative estimator values are more
-    extreme.
+    Large values are extreme. If x follows the same law as the N_null null
+    values and is independent of them, P(p <= alpha) <= alpha for every
+    alpha. p is never 0: its smallest value is 1 / (1 + N_null). x must not
+    be one of the null values itself, or it is counted twice.
 
     Parameters
     ----------
     null_estimators : np.ndarray
-        Array of estimator values obtained under the null hypothesis
+        1-D array of estimator values obtained under the null hypothesis
         (e.g. isotropy).
     estimators : np.ndarray
-        Array of estimator values for which p-values are to be computed.
-        This can be the same array as ``null_estimators`` or another sample
-        (e.g. isotropy+flare).
+        1-D array of estimator values for which p-values are to be computed,
+        independent of ``null_estimators``.
 
     Returns
     -------
@@ -862,10 +597,14 @@ def empirical_p_values(null_estimators: np.ndarray, estimators: np.ndarray) -> n
         raise ValueError("estimators must be a 1D array.")
     if len(null_estimators) == 0:
         raise ValueError("null_estimators must not be empty.")
+    # np.sort puts NaN last, so a NaN estimator would count no null value
+    # above it and get the smallest p-value.
+    if np.any(np.isnan(null_estimators)) or np.any(np.isnan(estimators)):
+        raise ValueError("empirical_pvalue: NaN in the input.")
 
     null_sorted = np.sort(null_estimators)
 
-    # Number of null values <= each estimator
-    counts = np.searchsorted(null_sorted, estimators, side="right")
+    # Number of null values >= each estimator
+    counts = len(null_sorted) - np.searchsorted(null_sorted, estimators, side="left")
 
-    return counts / len(null_sorted)
+    return (1.0 + counts) / (1.0 + len(null_sorted))

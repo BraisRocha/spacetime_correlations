@@ -18,6 +18,9 @@ into the 3-sigma / 5-sigma threshold lines:
 
 The longest-T_obs panel has ``trials_factor = 1`` (no penalty); the
 shorter-T_obs panel(s) get higher thresholds.
+
+The threshold lines are disabled for now: they came from the removed
+marginal Lambda null, which needs no n, and Gamma(n - 1, 1) needs one.
 """
 from __future__ import annotations
 
@@ -30,7 +33,7 @@ import numpy as np
 from matplotlib.lines import Line2D
 import scipy.stats as scp
 
-from spacetimecorr.statistics import lambda_marginal_isigma
+# from spacetimecorr.statistics import lambda_marginal_isigma  # removed; thresholds disabled
 
 
 # ----------------------------------------------------------------------
@@ -167,28 +170,28 @@ def _format_duration(days: float) -> str:
 
 
 # ----------------------------------------------------------------------
-# Trials-corrected sigma threshold
+# Trials-corrected sigma threshold (disabled, see the module docstring)
 # ----------------------------------------------------------------------
-def _trials_corrected_lambda_threshold(
-    sigma_target: float,
-    expected_n: float,
-    trials_factor: float,
-) -> float:
-    """
-    Lambda value that, after trials-correcting its marginal p-value by
-    ``trials_factor``, gives a Gaussian-equivalent significance of
-    ``sigma_target``.
-
-    Concretely::
-
-        p_corr = trials_factor * p_uncorr  ->  p_uncorr = p_target / trials_factor
-        sigma_uncorr = norm.isf(p_target / trials_factor)
-        Lambda = lambda_marginal_isigma(sigma_uncorr, expected_n)
-    """
-    p_target = scp.norm.sf(sigma_target)
-    p_uncorr = p_target / trials_factor
-    sigma_uncorr = scp.norm.isf(p_uncorr)
-    return lambda_marginal_isigma(sigma_uncorr, expected_n)
+# def _trials_corrected_lambda_threshold(
+#     sigma_target: float,
+#     expected_n: float,
+#     trials_factor: float,
+# ) -> float:
+#     """
+#     Lambda value that, after trials-correcting its marginal p-value by
+#     ``trials_factor``, gives a Gaussian-equivalent significance of
+#     ``sigma_target``.
+#
+#     Concretely::
+#
+#         p_corr = trials_factor * p_uncorr  ->  p_uncorr = p_target / trials_factor
+#         sigma_uncorr = norm.isf(p_target / trials_factor)
+#         Lambda = lambda_marginal_isigma(sigma_uncorr, expected_n)
+#     """
+#     p_target = scp.norm.sf(sigma_target)
+#     p_uncorr = p_target / trials_factor
+#     sigma_uncorr = scp.norm.isf(p_uncorr)
+#     return lambda_marginal_isigma(sigma_uncorr, expected_n)
 
 
 # ----------------------------------------------------------------------
@@ -204,7 +207,7 @@ def main(run_dirs: list[str | Path], output_dir: str | Path) -> None:
     geometry) but differ in ``T_obs``.  The two panels of the
     resulting figure correspond to the two runs, in the order given.
 
-    The 3-sigma / 5-sigma threshold lines drawn in each panel include
+    The 3-sigma / 5-sigma threshold lines (disabled for now) include
     a trials-penalty correction: the longest-T_obs panel is treated as
     the reference (no penalty); shorter-T_obs panels get
     ``trials_factor = T_obs_longest / T_obs_panel``.
@@ -295,36 +298,37 @@ def main(run_dirs: list[str | Path], output_dir: str | Path) -> None:
 
     # ------------------------------------------------------------------
     # 3-sigma / 5-sigma threshold lines, trials-corrected per panel
+    # (disabled, see the module docstring)
     # ------------------------------------------------------------------
-    # Uncorrected reference (trials_factor = 1): same for every panel, depends
-    # only on the marginal Lambda PDF at this expected_n.
-    lam_3_uncorr = _trials_corrected_lambda_threshold(3.0, expected_n, 1.0)
-    lam_5_uncorr = _trials_corrected_lambda_threshold(5.0, expected_n, 1.0)
-    print(
-        f"Lambda thresholds (mu = expected_n = {expected_n:.2f}):\n"
-        f"  uncorrected (single-trial reference): "
-        f"Lambda(3 sigma) = {lam_3_uncorr:8.3f}, "
-        f"Lambda(5 sigma) = {lam_5_uncorr:8.3f}"
-    )
-    for ax, factor, run in zip(axes, trials_factors, runs):
-        lam_3 = _trials_corrected_lambda_threshold(3.0, expected_n, factor)
-        lam_5 = _trials_corrected_lambda_threshold(5.0, expected_n, factor)
-        T_obs_years = run["T_obs_days"] / 365.25
-        print(
-            f"  T_obs = {T_obs_years:6.2f} yr "
-            f"(trials_factor = {factor:5.2f}): "
-            f"Lambda(3 sigma) = {lam_3:8.3f} "
-            f"(+{lam_3 - lam_3_uncorr:5.3f}), "
-            f"Lambda(5 sigma) = {lam_5:8.3f} "
-            f"(+{lam_5 - lam_5_uncorr:5.3f})"
-        )
-        ax.axvline(lam_3, color="0.3", linewidth=0.8, linestyle=":")
-        ax.axvline(lam_5, color="0.3", linewidth=0.8, linestyle="-.")
-        trans = mpl.transforms.blended_transform_factory(ax.transData, ax.transAxes)
-        ax.text(lam_3, 0.97, r"$3\sigma$", transform=trans,
-                va="top", ha="right", fontsize=6, color="0.3")
-        ax.text(lam_5, 0.97, r"$5\sigma$", transform=trans,
-                va="top", ha="right", fontsize=6, color="0.3")
+    # # Uncorrected reference (trials_factor = 1): same for every panel, depends
+    # # only on the marginal Lambda PDF at this expected_n.
+    # lam_3_uncorr = _trials_corrected_lambda_threshold(3.0, expected_n, 1.0)
+    # lam_5_uncorr = _trials_corrected_lambda_threshold(5.0, expected_n, 1.0)
+    # print(
+    #     f"Lambda thresholds (mu = expected_n = {expected_n:.2f}):\n"
+    #     f"  uncorrected (single-trial reference): "
+    #     f"Lambda(3 sigma) = {lam_3_uncorr:8.3f}, "
+    #     f"Lambda(5 sigma) = {lam_5_uncorr:8.3f}"
+    # )
+    # for ax, factor, run in zip(axes, trials_factors, runs):
+    #     lam_3 = _trials_corrected_lambda_threshold(3.0, expected_n, factor)
+    #     lam_5 = _trials_corrected_lambda_threshold(5.0, expected_n, factor)
+    #     T_obs_years = run["T_obs_days"] / 365.25
+    #     print(
+    #         f"  T_obs = {T_obs_years:6.2f} yr "
+    #         f"(trials_factor = {factor:5.2f}): "
+    #         f"Lambda(3 sigma) = {lam_3:8.3f} "
+    #         f"(+{lam_3 - lam_3_uncorr:5.3f}), "
+    #         f"Lambda(5 sigma) = {lam_5:8.3f} "
+    #         f"(+{lam_5 - lam_5_uncorr:5.3f})"
+    #     )
+    #     ax.axvline(lam_3, color="0.3", linewidth=0.8, linestyle=":")
+    #     ax.axvline(lam_5, color="0.3", linewidth=0.8, linestyle="-.")
+    #     trans = mpl.transforms.blended_transform_factory(ax.transData, ax.transAxes)
+    #     ax.text(lam_3, 0.97, r"$3\sigma$", transform=trans,
+    #             va="top", ha="right", fontsize=6, color="0.3")
+    #     ax.text(lam_5, 0.97, r"$5\sigma$", transform=trans,
+    #             va="top", ha="right", fontsize=6, color="0.3")
 
     # ------------------------------------------------------------------
     # Discrete colorbar over the intensity grid (displayed in percent).

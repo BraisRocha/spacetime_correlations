@@ -157,23 +157,23 @@ def main(dataset: str, submission_id: str | None = None) -> None:
     grid = stc.HealpixGrid(exposure_model, nside=nside_window)
     n_windows = len(grid)
 
-    # Windows lying entirely inside the FoV. The others straddle the FoV
-    # edge and are skipped in the scan.
-    window_radius_deg = float(np.degrees(hp.max_pixrad(nside_window)))
-    inside_fov = (
-        np.abs(grid.centres[:, 1] - latitude_pa) + window_radius_deg < theta_max_deg
-    )
+    # Windows lying entirely inside the FoV. The others are skipped in the
+    # scan.
+    inside_fov = np.isin(grid.pixels, grid.restrict_to_fov().pixels)
     n_edge = int(np.count_nonzero(~inside_fov))
     logger.info(
-        "Built grid: %d windows, the nside=%d HEALPix pixels inside the FoV "
+        "Built grid: %d windows, the nside=%d HEALPix pixels "
         "(%.2f deg^2 each, each made of %d sub-pixels at nside=%d). "
-        "%d straddle the FoV edge and are skipped.",
+        "%d are not entirely inside the FoV and are skipped.",
         n_windows, nside_window, grid.solid_angle * np.degrees(1.0) ** 2,
         (nside_exposure // nside_window) ** 2, nside_exposure, n_edge,
     )
 
-    window_of_event = hp.ang2pix(nside_window, ra, dec, lonlat=True)
-    sub_pixel_of_event = hp.ang2pix(nside_exposure, ra, dec, lonlat=True)
+    # The sub-pixels are laid out in the same frame as the windows, so that
+    # every sub-pixel lies inside its window.
+    sub_grid = stc.HealpixGrid(exposure_model, nside=nside_exposure)
+    window_of_event = grid.pixel_of(ra, dec)
+    sub_pixel_of_event = sub_grid.pixel_of(ra, dec)
 
     # ------------------------------------------------------------------
     # 3) u = eps(t) / eps(tf) of every event, in its sub-pixel, and the
@@ -189,7 +189,8 @@ def main(dataset: str, submission_id: str | None = None) -> None:
 
     # disable=None turns the bar off when not on a terminal (HTCondor jobs).
     for sub in tqdm(subs_tested, desc="Sub-pixels", disable=None):
-        centre = np.array(hp.pix2ang(nside_exposure, sub, lonlat=True))
+        sub_window = stc.HealpixWindow(nside_exposure, int(sub), exposure_model)
+        centre = sub_window.centre
         mask = sub_pixel_of_event == sub
 
         # The exposure of the events comes first: its pass over the A(t)
@@ -199,9 +200,7 @@ def main(dataset: str, submission_id: str | None = None) -> None:
             eps = exposure_model.norm_cumul_exposure(times[mask], centre)
             u_events[mask] = eps / exposure_model.max_norm_cumul_exposure(centre)
 
-        mu_sub[sub] = stc.HealpixWindow(
-            nside=nside_exposure, ipix=int(sub),
-        ).expected_n_in_window(n_total, exposure_model)
+        mu_sub[sub] = sub_window.expected_n_in_window(n_total, exposure_model)
 
     # ------------------------------------------------------------------
     # Storage (one entry per window, aligned with `grid`)
@@ -244,12 +243,8 @@ def main(dataset: str, submission_id: str | None = None) -> None:
 
             lambda_array[i] = stc.lambda_estimator(sample=subsample)
 
-            # Clipped at 1, as in run_blind_search_mock.py.
-            pvalues_lambda[i] = min(
-                1.0,
-                stc.lambda_marginal_sf(lambda_array[i], expected_n_array[i]),
-            )
-            pvalues_poisson[i] = stc.poisson_mid_p_value(
+            pvalues_lambda[i] = stc.lambda_sf(lambda_array[i], n_sample_array[i])
+            pvalues_poisson[i] = stc.poisson_mid_pvalue(
                 n_sample_array[i], expected_n_array[i]
             )
 
@@ -318,12 +313,12 @@ def main(dataset: str, submission_id: str | None = None) -> None:
     np.savez_compressed(
         outdir / "results.npz",
         pixels=grid.pixels,               # (W,)   HEALPix RING index (nside_window) of each window
-        centres=grid.centres,             # (W, 2) window centres [RA, Dec] (deg)
-        inside_fov=inside_fov,            # (W,)   False for windows on the FoV edge (skipped)
+        centres=grid.centres,             # (W, 2) window centres [RA, Dec] (deg, ICRS)
+        inside_fov=inside_fov,            # (W,)   False for windows not entirely inside the FoV (skipped)
         expected_n=expected_n_array,      # (W,)   sum of the expected counts of the sub-pixels (NaN if not tested)
         lambda_array=lambda_array,        # (W,)   Lambda statistic per window
         n_sample_array=n_sample_array,    # (W,)   event count per window
-        pvalues_lambda=pvalues_lambda,    # (W,)   marginal Lambda p-value
+        pvalues_lambda=pvalues_lambda,    # (W,)   Lambda p-value given n, Gamma(n - 1, 1)
         pvalues_poisson=pvalues_poisson,  # (W,)   Poisson counting mid-p value
         sigma_lambda=sigma_lambda,        # (W,)   one-sided significance, Lambda
         sigma_poisson=sigma_poisson,      # (W,)   one-sided significance, Poisson

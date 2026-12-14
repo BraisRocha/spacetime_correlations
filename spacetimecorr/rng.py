@@ -1,34 +1,28 @@
 """
-Reproducible, independent random-number streams by name.
+Reproducible random-number streams by name.
 
-Defines :class:`RNGManager`, the single entry point used across the
-package to obtain ``numpy.random.Generator`` instances. Each logical
-consumer (events, flare, exposure, …) requests a generator by name and
-gets a deterministic child stream derived from
-``(master_seed, blake2b(name))``.
+Defines :class:`RNGManager`, the entry point used across the package to
+obtain ``numpy.random.Generator`` instances. Each consumer (events,
+flare, exposure, ...) requests a generator by name and gets a stream
+derived from ``(master_seed, name)``.
 
-Two properties matter for Monte-Carlo reproducibility:
-
-- The same ``(seed, name)`` pair always yields the same stream, so a
-  run is fully determined by the master seed.
-- Streams for different names are independent of each other and of the
-  order in which they are first requested, so adding or reordering
-  consumers does not perturb existing streams.
+- The same ``(seed, name)`` always yields the same stream, whatever the
+  order in which names are first requested, so a run is fully
+  determined by the master seed.
+- The name enters as a 32-bit hash. Different names give independent
+  streams unless their hashes coincide, which then gives identical
+  streams: among n names about n^2 / 2^33 pairs coincide, ~1 at 1e5
+  names. For one stream per item over many items, use
+  ``SeedSequence(seed, spawn_key=(k,))`` directly.
+- A stream is stateful: ``get(name)`` returns the same generator every
+  time, so consumers sharing a name share its draws.
 """
 
 import numpy as np
 import hashlib
 
 class RNGManager:
-    """
-    Manage reproducible, independent RNG streams using named generators.
-
-    Each name corresponds to a deterministic SeedSequence derived from:
-      (master_seed, name)
-
-    Calling get(name) multiple times returns the same Generator instance.
-    Independent of call order across modules/files.
-    """
+    """Named, reproducible random-number streams; see the module docstring."""
 
     def __init__(self, seed: int = 42):
         """
@@ -45,13 +39,8 @@ class RNGManager:
 
     def get(self, name: str) -> np.random.Generator:
         """
-        Return the ``Generator`` associated with ``name``, creating it on
-        first use.
-
-        The child stream is derived from a ``SeedSequence`` whose spawn key
-        is a stable hash of ``name``. Successive calls with the same
-        ``name`` therefore return the same instance, regardless of the
-        order in which different names are requested.
+        Return the generator of ``name``, creating it on first use; later
+        calls return the same instance.
 
         Parameters
         ----------

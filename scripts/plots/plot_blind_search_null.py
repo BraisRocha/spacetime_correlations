@@ -130,6 +130,9 @@ def _pixel_image(
     )
 
     ra = (-np.degrees(lon)) % 360.0          # projected longitude is -RA
+    # The cells are in ICRS and the pixels were laid out in the epoch frame
+    # of the exposure model, at most ~0.2 deg away: near a pixel border a
+    # cell may show its neighbour, which is invisible at this resolution.
     cell_pixel = hp.ang2pix(nside, ra, np.degrees(lat), lonlat=True)
 
     full_map = np.full(hp.nside2npix(nside), np.nan)

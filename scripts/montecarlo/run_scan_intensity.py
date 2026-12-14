@@ -109,6 +109,8 @@ def main(seed: int) -> None:
     n_intensities = len(flare_intensity)
     lambda_bkg = np.zeros(n_simulations)
     lambda_flare = np.zeros((n_intensities, n_simulations))
+    n_sample_bkg = np.zeros(n_simulations, dtype=int)
+    n_sample_flare = np.zeros((n_intensities, n_simulations), dtype=int)
 
     n_success = 0
     n_failures = 0
@@ -138,6 +140,7 @@ def main(seed: int) -> None:
             )
 
             lambda_bkg[n_success] = stc.lambda_estimator(sample=bkg_sample)
+            n_sample_bkg[n_success] = bkg_sample.n_sample
 
             for i, mu in enumerate(mu_flare):
                 n_flare = int(scp.poisson.rvs(mu, random_state=rng_flare))
@@ -168,6 +171,7 @@ def main(seed: int) -> None:
                     )
 
                 lambda_flare[i, n_success] = stc.lambda_estimator(sample=sample)
+                n_sample_flare[i, n_success] = sample.n_sample
 
             n_success += 1
             pbar.update(1)
@@ -221,11 +225,11 @@ def main(seed: int) -> None:
         )
         lambda_bkg = lambda_bkg[:n_success]
         lambda_flare = lambda_flare[:, :n_success]
+        n_sample_bkg = n_sample_bkg[:n_success]
+        n_sample_flare = n_sample_flare[:, :n_success]
 
-    pvalues_bkg = stc.lambda_marginal_sf(lambda_bkg, expected_n)
-    pvalues_flare = stc.lambda_marginal_sf(
-        lambda_flare.ravel(), expected_n
-    ).reshape(lambda_flare.shape)
+    pvalues_bkg = stc.lambda_sf(lambda_bkg, n_sample_bkg)
+    pvalues_flare = stc.lambda_sf(lambda_flare, n_sample_flare)
 
     # ------------------------------------------------------------------
     # Save outputs and metadata
@@ -236,6 +240,8 @@ def main(seed: int) -> None:
         lambda_flare=lambda_flare,
         pvalues_bkg=pvalues_bkg,
         pvalues_flare=pvalues_flare,
+        n_sample_bkg=n_sample_bkg,
+        n_sample_flare=n_sample_flare,
         flare_intensity=flare_intensity,
         expected_exposure_rate=bkg_sample.expected_exposure_rate,
     )

@@ -5,9 +5,7 @@ This script:
     - generates isotropic event samples directly inside a sky window via
       ``EventSample.in_window``,
     - computes the Lambda estimator,
-    - computes p-values using two methods:
-        - p-value(x | n),
-        - p-value(x),
+    - computes the Lambda p-value given the in-window count n,
     - computes the spatial p-value from the realised in-window count.
 
 Pipeline note
@@ -181,8 +179,7 @@ def main(seed: int) -> None:
     lambda_mc = np.array(lambda_mc)
     n_sample_window = np.array(n_sample_window)
 
-    p_values_conditional = stc.lambda_conditional_sf(lambda_mc, n_sample_window)
-    p_values_marginal = stc.lambda_marginal_sf(lambda_mc, expected_n)
+    p_values_conditional = stc.lambda_sf(lambda_mc, n_sample_window)
     p_values_spatial = scp.poisson.sf(n_sample_window - 1, expected_n)
 
     # ------------------------------------------------------------------
@@ -192,7 +189,6 @@ def main(seed: int) -> None:
         outdir / "results.npz",
         lambda_mc=lambda_mc,
         p_values_conditional=p_values_conditional,
-        p_values_marginal=p_values_marginal,
         p_values_spatial=p_values_spatial,
         n_sample_window=n_sample_window,
     )

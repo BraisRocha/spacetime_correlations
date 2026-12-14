@@ -9,11 +9,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 
-import spacetimecorr as stc
-
 import scipy.stats as scp
-from scipy.integrate import cumulative_trapezoid
-from scipy.interpolate import interp1d
 
 def main(results_dir: str | Path) -> None:
     """
@@ -43,7 +39,6 @@ def main(results_dir: str | Path) -> None:
     n_sample = data["n_sample_window"]
 
     p_values_conditional = data["p_values_conditional"]
-    p_values_marginal = data["p_values_marginal"]
     p_values_spatial = data["p_values_spatial"]
 
     # metadata from `metadata.json`
@@ -59,85 +54,16 @@ def main(results_dir: str | Path) -> None:
         if np.isclose(mantissa, 1.0):
             return rf"10^{{{exponent}}}"
         return rf"{mantissa:.1f}\times10^{{{exponent}}}"
-    
-    # ------------------------------------------------------------------
-    # f_Lambda (lambda | n) Heatmap
-    # ------------------------------------------------------------------
-    
-    stc.plot_lambda_joint_heatmap(int(expected_n), results_dir)
 
     # ------------------------------------------------------------------
     # Lambda estimator plot
     # ------------------------------------------------------------------
-
-    # Quantiles and associated tail probabilities
-    q = np.quantile(lambda_mc, [0.05, 0.5])
-    q_p_value = stc.lambda_marginal_sf(q, expected_n)
-
-    # Build theoretical conditional pdf and numerical cdf
-    x_max = np.max(lambda_mc) * 1.2
-    x_full = np.linspace(0.0, x_max, num=int(1e4))
-
-    pdf_full = stc.lambda_marginal_pdf(x_full, expected_n)
-    # Atom at 0
-    p0 = np.exp(-expected_n) * (1.0 + expected_n)
-    print(f"p0 = {p0:.3e}")
-    # Conditional pdf on x > 0
-    pdf_cond_full = pdf_full / (1.0 - p0)
-
-    # Numerical conditional cdf
-    cdf_vals = cumulative_trapezoid(pdf_cond_full, x_full, initial=0.0)
-    cdf_vals /= cdf_vals[-1]  # protect against tiny numerical drift
-
-    cdf_func = interp1d(
-        x_full,
-        cdf_vals,
-        kind="linear",
-        bounds_error=False,
-        fill_value=(0.0, 1.0),
-    )
-
-    # KS test
-    D, p_value = scp.kstest(lambda_mc, cdf_func)
-    print(f"KS statistic = {D:.6f}")
-    print(f"KS p-value   = {p_value:.6g}")
-
-    # Plot
-    x_plot = np.linspace(
-        np.min(lambda_mc),
-        np.max(lambda_mc),
-        num=int(1e4)
-    )
-    pdf_plot = stc.lambda_marginal_pdf(x_plot, expected_n)
-    pdf_cond_plot = pdf_plot / (1.0 - p0)
-
-    # Sample lambda from the marginal distribution
-    lambda_marginal = stc.lambda_marginal_rvs(expected_n, size=len(lambda_mc))
 
     fig, ax = plt.subplots(figsize=(8, 5))
 
     ax.hist(lambda_mc, bins="sqrt", density=True, histtype="step",
         linewidth=1.5, label="MC",)
 
-    #ax.hist(lambda_marginal, bins="sqrt", density=True, histtype="step",
-        #linewidth=1.5, label=fr"$f_{{\Lambda}}(x\mid\mu)$ rvs",)
-
-    ax.plot(x_plot, pdf_cond_plot, linewidth=2.0, linestyle="-", 
-        label=fr"$f(\Lambda\mid\mu)$ pdf",)
-    
-    """
-    # Quantile markers
-    for qi, pi in zip(q, q_p_value):
-        ax.axvline(qi, linestyle="--", linewidth=1.5)
-        ax.text(
-            qi,
-            ax.get_ylim()[1] * 0.5,
-            f"q={qi:.2f}\np={pi:.4f}",
-            rotation=90,
-            va="center",
-            ha="right",
-        )
-    """
     ax.set_xlabel("Lambda estimator")
     ax.set_ylabel("Density")
     ax.set_title("Histogram of Lambda estimator")
@@ -148,9 +74,7 @@ def main(results_dir: str | Path) -> None:
     info_text = (
         rf"$N_{{\rm sim}} = {sci_label(n_sim)}$" "\n"
         rf"$\mu = {expected_n:.2f}$" "\n"
-        rf"$T_{{\rm obs}} = {T_obs_days}\,\mathrm{{d}}$" "\n"
-        rf"$D_{{\rm KS}} = {D:.4f}$" "\n"
-        rf"$p_{{\rm KS}} = {p_value:.3g}$"
+        rf"$T_{{\rm obs}} = {T_obs_days}\,\mathrm{{d}}$"
     )
 
     ax.text(
@@ -166,30 +90,6 @@ def main(results_dir: str | Path) -> None:
     fig.tight_layout()
     fig.savefig(results_dir / "lambda.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
-
-    # ------------------------------------------------------------------
-    # Cumulative Density Function
-    # ------------------------------------------------------------------
-
-    x_data = np.sort(lambda_mc)
-    ecdf = np.arange(1, len(x_data) + 1) / len(x_data)
-
-    plt.figure(figsize=(8, 5))
-
-    # Empirical CDF (step-like)
-    plt.step(x_data, ecdf, where="post", linewidth=1, label="ECDF")
-
-    # Model CDF (smooth)
-    plt.plot(x_full, cdf_vals, linewidth=1.0, label="Model CDF")
-
-    plt.xlabel(r"$\Lambda$")
-    plt.ylabel("CDF")
-    plt.title("ECDF vs Model CDF")
-    plt.legend()
-    plt.tight_layout()
-    plt.savefig(results_dir / "cdf.png", dpi=300, bbox_inches="tight")
-    plt.close()
-
 
     # ------------------------------------------------------------------
     # number of events inside window plot
@@ -250,8 +150,6 @@ def main(results_dir: str | Path) -> None:
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.hist(p_values_conditional, bins=30, density=True, histtype="step",
             linewidth=1.5, label=fr"$f_{{\Lambda}}(x|n,\mu)$")
-    ax.hist(p_values_marginal, bins=30, density=True, histtype="step",
-            linewidth=1.5, label=fr"$f_{{\Lambda}}(x|\mu)$")
     ax.axhline(y=1, color="black", linestyle="--", linewidth=1.5,
            label="Uniform")
 

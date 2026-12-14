@@ -14,12 +14,13 @@ Same as ``run_blind_search_mock.py`` except for the windows and Lambda:
        ``x = gap * mu / E_max``. Two statistics:
 
            Lambda     = -sum log F(x_i),   F(x) = 1 - exp(-x) + x exp(-x) / mu
-                                                 (stc.lambda_estimator_suppressed_cdf)
+                                                 (stc.lambda_estimator_bounded)
            Lambda_exp = -sum log(1 - exp(-x_i))  (stc.lambda_estimator)
 
        ``F`` is the CDF of the density ``(mu + 1 - x) / mu * exp(-x)``.
-       Both get their p-value from ``lambda_marginal_sf``, with the Poisson
-       p-value and the significances as in ``run_blind_search_mock.py``.
+       Both get their p-value from ``lambda_sf`` (Gamma(n - 1, 1) given the
+       window's n; an approximation for these bounded exposures), with the
+       Poisson p-value and the significances.
 
 ``results.npz`` and ``metadata.json`` have the keys of
 ``run_blind_search_mock.py``, with Lambda the new statistic, so
@@ -33,7 +34,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import healpy as hp
 import numpy as np
 
 from tqdm import tqdm
@@ -133,16 +133,13 @@ def main(dataset: str, nside: int = 32) -> Path:
     grid = stc.HealpixGrid(exposure_model, nside=nside)
     n_windows = len(grid)
 
-    # Windows lying entirely inside the FoV. The others straddle the FoV
-    # edge and are skipped in the scan.
-    window_radius_deg = float(np.degrees(hp.max_pixrad(nside)))
-    inside_fov = (
-        np.abs(grid.centres[:, 1] - latitude_pa) + window_radius_deg < theta_max_deg
-    )
+    # Windows lying entirely inside the FoV. The others are skipped in the
+    # scan.
+    inside_fov = np.isin(grid.pixels, grid.restrict_to_fov().pixels)
     n_edge = int(np.count_nonzero(~inside_fov))
     logger.info(
-        "Built grid: %d windows, the nside=%d HEALPix pixels inside the FoV "
-        "(%.2f deg^2 each). %d straddle the FoV edge and are skipped.",
+        "Built grid: %d windows, the nside=%d HEALPix pixels "
+        "(%.2f deg^2 each). %d are not entirely inside the FoV and are skipped.",
         n_windows, nside, grid.solid_angle * np.degrees(1.0) ** 2, n_edge,
     )
 
@@ -194,17 +191,14 @@ def main(dataset: str, nside: int = 32) -> Path:
             )
             expected_n_array[i] = mu
 
-            lambda_array[i] = stc.lambda_estimator_suppressed_cdf(
+            lambda_array[i] = stc.lambda_estimator_bounded(
                 exposure, subsample.expected_exposure_rate, mu,
             )
             lambda_array_exp[i] = stc.lambda_estimator(sample=subsample)
 
-            # Clipped at 1, as in run_blind_search_mock.py.
-            pvalues_lambda[i] = min(1.0, stc.lambda_marginal_sf(lambda_array[i], mu))
-            pvalues_lambda_exp[i] = min(
-                1.0, stc.lambda_marginal_sf(lambda_array_exp[i], mu),
-            )
-            pvalues_poisson[i] = stc.poisson_mid_p_value(n_sample_array[i], mu)
+            pvalues_lambda[i] = stc.lambda_sf(lambda_array[i], n_sample_array[i])
+            pvalues_lambda_exp[i] = stc.lambda_sf(lambda_array_exp[i], n_sample_array[i])
+            pvalues_poisson[i] = stc.poisson_mid_pvalue(n_sample_array[i], mu)
 
         except ValueError:
             lambda_array[i] = np.nan
@@ -280,14 +274,14 @@ def main(dataset: str, nside: int = 32) -> Path:
     np.savez_compressed(
         outdir / "results.npz",
         pixels=grid.pixels,                       # (W,)   HEALPix RING index of each window
-        centres=grid.centres,                     # (W, 2) window centres [RA, Dec] (deg)
-        inside_fov=inside_fov,                    # (W,)   False for windows on the FoV edge (skipped)
+        centres=grid.centres,                     # (W, 2) window centres [RA, Dec] (deg, ICRS)
+        inside_fov=inside_fov,                    # (W,)   False for windows not entirely inside the FoV (skipped)
         expected_n=expected_n_array,              # (W,)   exposure-weighted expected count (NaN if not tested)
         lambda_array=lambda_array,                # (W,)   Lambda with F(x) = 1 - e^-x + x e^-x / mu
         lambda_array_exp=lambda_array_exp,        # (W,)   Lambda with the exponential CDF (stc.lambda_estimator)
         n_sample_array=n_sample_array,            # (W,)   event count per window
-        pvalues_lambda=pvalues_lambda,            # (W,)   marginal p-value of Lambda
-        pvalues_lambda_exp=pvalues_lambda_exp,    # (W,)   marginal p-value of Lambda_exp
+        pvalues_lambda=pvalues_lambda,            # (W,)   p-value of Lambda given n
+        pvalues_lambda_exp=pvalues_lambda_exp,    # (W,)   p-value of Lambda_exp given n
         pvalues_poisson=pvalues_poisson,          # (W,)   Poisson counting mid-p value
         sigma_lambda=sigma_lambda,                # (W,)   one-sided significance, Lambda
         sigma_lambda_exp=sigma_lambda_exp,        # (W,)   one-sided significance, Lambda_exp
